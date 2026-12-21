@@ -64,7 +64,10 @@ jobs:
 
   publish:
     # One job publishes everything, so the three builds never race to create the release.
+    # It runs even when one system fails or gets no runner: the systems that did build are
+    # published, and a later run adds the missing files to the same release.
     needs: build
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -79,6 +82,9 @@ jobs:
           tag="v$(node -p "require('./electron/package.json').version")"
           rm -f files/builder-debug.yml files/builder-effective-config.yaml
           ls -la files
+          if ! ls files/*.exe files/*.dmg files/*.AppImage >/dev/null 2>&1; then
+            echo "No installer was built: nothing to publish."; exit 1
+          fi
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" files/* --clobber
             gh release edit "$tag" --draft=false --latest
