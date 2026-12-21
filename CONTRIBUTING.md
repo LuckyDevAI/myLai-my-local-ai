@@ -6,9 +6,9 @@ Thank you for helping. myLai is free and open source (Apache-2.0).
 
 ```bash
 bun install                 # or: npm install
-bun run build               # builds the interface into dist/
+bun run build               # builds the interface (into .output/, or dist/ inside Lovable)
 cd electron && npm install
-npm start                   # copies dist/ and opens the desktop app
+npm start                   # copies the built interface and opens the desktop app
 ```
 
 `bun run dev` opens the interface alone in a browser: useful for layout work, but the engine,
