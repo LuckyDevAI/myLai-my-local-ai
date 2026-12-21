@@ -82,7 +82,7 @@ jobs:
           tag="v$(node -p "require('./electron/package.json').version")"
           rm -f files/builder-debug.yml files/builder-effective-config.yaml
           ls -la files
-          if ! ls files/*.exe files/*.dmg files/*.AppImage >/dev/null 2>&1; then
+          if [ -z "$(find files -maxdepth 1 \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' \) -print -quit)" ]; then
             echo "No installer was built: nothing to publish."; exit 1
           fi
           if gh release view "$tag" >/dev/null 2>&1; then
