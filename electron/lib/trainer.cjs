@@ -1,0 +1,42 @@
+// Requests to the training service. The Hugging Face token is added here, in the main process,
+// and only on an encrypted (https) or local (loopback) connection: never in clear text over a network.
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+/** { ok, url, secure } for a trainer base URL: http(s) only; secure = https or loopback. */
+function checkBase(base) {
+  let url;
+  try {
+    url = new URL(String(base || "").trim());
+  } catch {
+    return { ok: false, reason: "invalid-url" };
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return { ok: false, reason: "invalid-url" };
+  const secure = url.protocol === "https:" || LOOPBACK.has(url.hostname);
+  return { ok: true, url, secure };
+}
+
+async function trainerRequest({ base, method = "GET", path = "/", body, token }) {
+  const checked = checkBase(base);
+  if (!checked.ok) throw new Error("invalid-url");
+  if (!/^\/train(\/[A-Za-z0-9_-]+(\/stop)?)?$/.test(path) && path !== "/health") throw new Error("invalid-path");
+  if (token && !checked.secure) throw new Error("insecure-token");
+  const headers = { accept: "application/json" };
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (token) headers["x-hf-token"] = token;
+  const res = await fetch(checked.url.origin + checked.url.pathname.replace(/\/+$/, "") + path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(30000),
+  });
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  return { ok: res.ok, status: res.status, data };
+}
+
+module.exports = { checkBase, trainerRequest };

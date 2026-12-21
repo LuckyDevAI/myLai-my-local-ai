@@ -28,3 +28,12 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## myLai architecture
+
+- Desktop only: the TanStack Start app is the interface, packaged by `electron/` (bundled build served on 127.0.0.1). Never publish it as a website; why: the product is a local app with no accounts.
+- Everything that touches the machine (engine, Python, downloads, token, updates, window) lives in `electron/lib/*.cjs` and reaches the interface only through `electron/preload.cjs` (`window.mylai`, typed in `src/lib/mylai/desktop.ts`). The interface must keep working without the bridge (browser preview).
+- colibri is never vendored or modified: release archives are downloaded and SHA-256 verified (`electron/lib/engine.cjs`); hardware and model fit come from colibri's own scripts via `electron/py/mylai_probe.py`. No hardware figures in code.
+- The Hugging Face token never enters interface state or config in the desktop app: `TokenVault` (safeStorage) holds it and `electron/lib/trainer.cjs` attaches it, only to https or loopback.
+- Logic in `src/lib/mylai/` (one concern per file, with tests in `src/test/`), pages in `src/components/mylai/views/`, shared state in `src/components/mylai/store.tsx`.
+- i18n: `t(key)` for core strings present in all 50 `src/lib/i18n/core/*.json`; `L(it, en)` for technical pages. No Lovable Cloud: no backend, no accounts.

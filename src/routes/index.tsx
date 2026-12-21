@@ -1,23 +1,61 @@
+import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { Toaster } from "@/components/ui/sonner";
+import { Shell, VIEWS, type View } from "@/components/mylai/Shell";
+import { AppProvider } from "@/components/mylai/store";
+import { ChatView } from "@/components/mylai/views/ChatView";
+import { HistoryView, LogsView } from "@/components/mylai/views/HistoryView";
+import { HubView } from "@/components/mylai/views/HubView";
+import { InferenceView } from "@/components/mylai/views/InferenceView";
+import { SettingsView } from "@/components/mylai/views/SettingsView";
+import { TrainView } from "@/components/mylai/views/TrainView";
+import { I18nProvider } from "@/lib/i18n";
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
+const isView = (value: unknown): value is View => typeof value === "string" && (VIEWS as readonly string[]).includes(value);
+
 export const Route = createFileRoute("/")({
+  validateSearch: (search: Record<string, unknown>): { view?: View } => {
+    const view = search["view"];
+    return isView(view) ? { view } : {};
+  },
+  head: () => ({
+    meta: [
+      { title: "myLai — my Local AI" },
+      { name: "description", content: "myLai runs and trains AI models on your own computer: free, open source, no account. Desktop app for Windows, macOS and Linux." },
+      { property: "og:title", content: "myLai — my Local AI" },
+      { property: "og:description", content: "Run and train AI models on your own computer. Free, open source, no account." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
   component: Index,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
 function Index() {
+  const { view = "hub" } = Route.useSearch();
+  // The app reads local settings and the desktop bridge: it renders after the page has loaded.
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
+  if (!ready)
+    return (
+      <div className="flex h-dvh items-center justify-center bg-background">
+        <img src="/mylai-logo.webp" alt="myLai" width={160} height={160} className="rounded-3xl" fetchPriority="high" />
+      </div>
+    );
   return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
+    <I18nProvider>
+      <AppProvider>
+        <Shell view={view}>
+          {view === "chat" ? <ChatView /> : null}
+          {view === "hub" ? <HubView /> : null}
+          {view === "inference" ? <InferenceView /> : null}
+          {view === "train" ? <TrainView /> : null}
+          {view === "history" ? <HistoryView /> : null}
+          {view === "logs" ? <LogsView /> : null}
+          {view === "settings" ? <SettingsView /> : null}
+        </Shell>
+        <Toaster position="bottom-left" />
+      </AppProvider>
+    </I18nProvider>
   );
 }

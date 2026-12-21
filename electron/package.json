@@ -1,0 +1,57 @@
+{
+  "name": "mylai",
+  "productName": "myLai",
+  "version": "0.1.0",
+  "description": "myLai (my Local AI): run and train AI models on your own computer",
+  "author": "Apprentice Technology",
+  "license": "Apache-2.0",
+  "homepage": "https://apprentice.technology",
+  "main": "main.cjs",
+  "scripts": {
+    "prepare-dist": "node scripts/prepare-dist.cjs",
+    "start": "npm run prepare-dist && electron .",
+    "dist": "npm run prepare-dist && electron-builder --publish never",
+    "release": "npm run prepare-dist && electron-builder --publish always",
+    "test:engine": "node test/engine-e2e.cjs"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "technology.apprentice.mylai",
+    "productName": "myLai",
+    "copyright": "Copyright 2026 Apprentice Technology. Engine: colibri, Copyright 2026 Vincenzo Fornaro (Apache-2.0).",
+    "directories": { "buildResources": "build", "output": "release" },
+    "files": ["main.cjs", "preload.cjs", "app-config.json", "lib/**", "py/**", "third_party/**", "dist/**", "build/icon.png"],
+    "extraResources": [
+      { "from": "../LICENSE", "to": "LICENSE" },
+      { "from": "../NOTICE", "to": "NOTICE" },
+      { "from": "../THIRD_PARTY_NOTICES.md", "to": "THIRD_PARTY_NOTICES.md" }
+    ],
+    "publish": [{ "provider": "github", "owner": "apprentice-technology", "repo": "mylai" }],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "zip", "arch": ["x64"] }],
+      "icon": "build/icon.png"
+    },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true },
+    "mac": {
+      "target": [{ "target": "dmg", "arch": ["arm64"] }, { "target": "zip", "arch": ["arm64"] }],
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icon.png",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
+    },
+    "linux": {
+      "target": [{ "target": "AppImage", "arch": ["x64", "arm64"] }, { "target": "deb", "arch": ["x64", "arm64"] }, { "target": "tar.gz", "arch": ["x64", "arm64"] }],
+      "category": "Development",
+      "icon": "build/icon.png",
+      "maintainer": "Apprentice Technology"
+    }
+  }
+}

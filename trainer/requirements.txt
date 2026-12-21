@@ -1,0 +1,10 @@
+# The HTTP service (server.py) needs nothing beyond Python 3.9+.
+# The training worker (train_worker.py) needs:
+torch
+transformers>=4.46
+datasets
+peft
+accelerate
+# QLoRA (4-bit) on NVIDIA cards:
+bitsandbytes; platform_system != "Darwin"
+# Optional, faster LoRA where your GPU is supported: pip install unsloth
