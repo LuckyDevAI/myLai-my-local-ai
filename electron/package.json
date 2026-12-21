@@ -32,7 +32,7 @@
       { "from": "../NOTICE", "to": "NOTICE" },
       { "from": "../THIRD_PARTY_NOTICES.md", "to": "THIRD_PARTY_NOTICES.md" }
     ],
-    "publish": [{ "provider": "github", "owner": "apprentice-technology", "repo": "mylai" }],
+    "publish": [{ "provider": "github", "owner": "LuckydevAi", "repo": "mylai" }],
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "zip", "arch": ["x64"] }],
       "icon": "build/icon.png"

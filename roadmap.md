@@ -2,7 +2,7 @@
 
 Open tasks (each waits on something outside this project):
 
-- Create the public GitHub repository and push the code. The code assumes `apprentice-technology/mylai`: if the name differs, change it in `electron/app-config.json`, `electron/package.json` (`build.publish`), `src/lib/mylai/app-config.ts` and `README.md`.
+- Create the public GitHub repository `LuckydevAi/mylai` and push the code. Downloads, app updates, problem reports and releases are configured for this repository.
 - First release: push tag `v0.1.0`; the Release workflow builds the installers for Windows, macOS and Linux.
 - Try the installed app on real Windows and macOS machines (window buttons, private Python on Windows, model download, autostart). Only the Linux build was started here.
 - Code signing with the company certificates (January 2027): follow `docs/SIGNING.md`, then remove the unsigned notice from the README.
