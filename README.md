@@ -6,7 +6,7 @@
 <a href="#italiano">Italiano</a> · <a href="#english">English</a></p>
 
 <p align="center">
-<a href="https://github.com/LuckydevAi/mylai/releases/latest"><b>Download for Windows, macOS and Linux</b></a>
+<a href="https://github.com/LuckyDevAI/myLai-my-local-ai/releases"><b>Download for Windows, macOS and Linux</b></a>
 </p>
 
 <p align="center"><img src="docs/screenshot-train.png" width="820" alt="myLai, Train page"></p>
@@ -33,7 +33,8 @@ the models that suit your machine, runs them locally and lets you fine-tune your
 
 ### Download
 
-Get the file for your system from the [latest release](https://github.com/LuckydevAi/mylai/releases/latest):
+Installers will appear on the [releases page](https://github.com/LuckyDevAI/myLai-my-local-ai/releases) after the first desktop release is published.
+No desktop release is published yet; the source-code ZIP is not an installer.
 
 | System | File |
 | --- | --- |
@@ -92,8 +93,9 @@ modelli adatti alla tua macchina, li esegue in locale e ti permette di addestrar
 
 ### Download
 
-Scarica il file per il tuo sistema dall'[ultima release](https://github.com/LuckydevAi/mylai/releases/latest)
-(vedi la tabella sopra).
+Gli installer saranno disponibili nella [pagina delle release](https://github.com/LuckyDevAI/myLai-my-local-ai/releases)
+dopo la pubblicazione della prima versione desktop (vedi la tabella sopra).
+Non è ancora pubblicata una release desktop; lo ZIP del codice sorgente non è un installer.
 
 > **Versioni non ancora firmate.** Finché non sarà aggiunta la firma aziendale, il sistema
 > mostrerà un avviso. Windows: *Ulteriori informazioni → Esegui comunque*. macOS: clic destro
