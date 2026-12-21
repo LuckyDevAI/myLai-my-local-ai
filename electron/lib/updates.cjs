@@ -39,7 +39,9 @@ class AppUpdates {
       this.emit({ status: available ? "available" : "current", latest, url: release.html_url });
       if (available && this.getMode() === "auto" && this.selfUpdate) await this.download();
     } catch (error) {
-      this.emit({ status: "error", error: String(error.message || error).slice(0, 200) });
+      // GitHub answers 404 while the repository has no published release: nothing newer exists, which is not a failure.
+      if (String(error && error.message) === "HTTP 404") this.emit({ status: "current", latest: null, url: null });
+      else this.emit({ status: "error", error: String(error.message || error).slice(0, 200) });
     }
     return this.get();
   }
