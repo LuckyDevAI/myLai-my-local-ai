@@ -27,7 +27,7 @@ the models that suit your machine, runs them locally and lets you fine-tune your
   parameters, YAML configurations, live loss. Real training uses the optional
   [training service](trainer/); without it the run is a simulation and is labelled as one.
 - **Private.** No account, no tracking, nothing sent to us.
-- **50 languages**, four themes, built-in tutorial and help.
+- **50 languages**, 14 themes (including the Gemello AGI collection), built-in tutorial and help. Choose themes from the compact, searchable picker in the gear menu.
 
 <p align="center"><img src="docs/screenshot-hub.png" width="820" alt="myLai, Model hub"></p>
 
@@ -88,7 +88,7 @@ modelli adatti alla tua macchina, li esegue in locale e ti permette di addestrar
   [servizio di addestramento](trainer/) facoltativo; senza, il run è una simulazione ed è
   indicato come tale.
 - **Privata.** Nessun account, nessun tracciamento, niente inviato a noi.
-- **50 lingue**, quattro temi, tutorial e aiuto integrati.
+- **50 lingue**, 14 temi (inclusa la collezione Gemello AGI), tutorial e aiuto integrati. Scegli i temi dal selettore compatto con ricerca nel menu a ingranaggio.
 
 ### Download
 

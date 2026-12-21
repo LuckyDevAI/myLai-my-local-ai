@@ -1,20 +1,20 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { Brain, Check, FlaskConical, GraduationCap, History, Info, LifeBuoy, MessageSquare, Minus, Power, RefreshCw, ScrollText, Settings, SlidersHorizontal, Square, Copy, X, Zap } from "lucide-react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Brain, ChevronRight, Palette, FlaskConical, GraduationCap, History, Info, LifeBuoy, MessageSquare, Minus, Power, RefreshCw, ScrollText, Settings, SlidersHorizontal, Square, Copy, X, Zap } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useI18n } from "@/lib/i18n";
 import { COMPANY_URL } from "@/lib/mylai/app-config";
 import { AboutDialog } from "./AboutDialog";
 import { HelpWidget } from "./HelpWidget";
 import { Flag, LanguagePicker, flagFor } from "./LanguagePicker";
 import { Tutorial } from "./Tutorial";
-import { THEME_IDS, useApp, type ThemeId } from "./store";
+import { useApp } from "./store";
+import { ThemePicker } from "./ThemePicker";
 
 export const VIEWS = ["chat", "hub", "inference", "train", "history", "logs", "settings"] as const;
 export type View = (typeof VIEWS)[number];
 
 const NAV: [View, typeof Brain][] = [["chat", MessageSquare], ["hub", Brain], ["inference", Zap], ["train", FlaskConical], ["history", History], ["logs", ScrollText], ["settings", SlidersHorizontal]];
-const SWATCH: Record<ThemeId, string> = { light: "oklch(0.97 0.006 240)", dark: "oklch(0.79 0.13 222)", green: "oklch(0.79 0.16 160)", xmas: "oklch(0.66 0.21 18)" };
 const GARLAND = ["var(--err)", "var(--gold)", "var(--acc)", "oklch(0.8 0.15 150)", "var(--err)", "var(--gold)", "var(--acc)", "oklch(0.8 0.15 150)", "var(--err)", "var(--gold)"];
 
 function WindowControls() {
@@ -33,7 +33,7 @@ function WindowControls() {
   );
 }
 
-function GearMenu({ onLanguages, onAbout }: { onLanguages: () => void; onAbout: () => void }) {
+function GearMenu({ onLanguages, onThemes, onAbout }: { onLanguages: () => void; onThemes: () => void; onAbout: () => void }) {
   const app = useApp();
   const { t, lang } = useI18n();
   const version = app.appInfo?.version;
@@ -47,14 +47,9 @@ function GearMenu({ onLanguages, onAbout }: { onLanguages: () => void; onAbout: 
           <Flag country={flagFor(lang)} /> {t("menu.languages")}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>{t("menu.themes")}</DropdownMenuLabel>
-        {THEME_IDS.map((id) => (
-          <DropdownMenuItem key={id} className="min-h-11 gap-3" onSelect={(e) => { e.preventDefault(); app.setTheme(id); }}>
-            <span className="swatch" style={{ background: SWATCH[id] }} aria-hidden="true" />
-            <span className="flex-1">{t(`menu.theme.${id}`)}</span>
-            {app.theme === id ? <Check size={16} aria-hidden="true" /> : null}
-          </DropdownMenuItem>
-        ))}
+        <DropdownMenuItem className="min-h-11 gap-3" onSelect={onThemes}>
+          <Palette size={18} aria-hidden="true" /><span className="flex-1">{t("menu.themes")}</span><ChevronRight size={16} aria-hidden="true" />
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         {app.bridge && app.appInfo?.autostartSupported ? (
           <DropdownMenuItem className="min-h-11 gap-3" onSelect={(e) => {
@@ -82,6 +77,7 @@ export function Shell({ view, children }: { view: View; children: ReactNode }) {
   const app = useApp();
   const { t } = useI18n();
   const [languagesOpen, setLanguagesOpen] = useState(false);
+  const [themesOpen, setThemesOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   return (
     <div className="ml-app">
@@ -92,7 +88,7 @@ export function Shell({ view, children }: { view: View; children: ReactNode }) {
           <small>{t("app.tagline")}</small>
         </Link>
         <div className="flex-1" />
-        <GearMenu onLanguages={() => setLanguagesOpen(true)} onAbout={() => setAboutOpen(true)} />
+        <GearMenu onLanguages={() => setLanguagesOpen(true)} onThemes={() => setThemesOpen(true)} onAbout={() => setAboutOpen(true)} />
         <WindowControls />
       </header>
       <div className="ml-body">
@@ -111,6 +107,7 @@ export function Shell({ view, children }: { view: View; children: ReactNode }) {
       <HelpWidget />
       <Tutorial />
       <LanguagePicker open={languagesOpen} onOpenChange={setLanguagesOpen} />
+      <ThemePicker open={themesOpen} onOpenChange={setThemesOpen} />
       <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
     </div>
   );

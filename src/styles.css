@@ -93,20 +93,6 @@
   --user: oklch(0.31 0.06 228);
   --gold: oklch(0.84 0.16 86);
 }
-[data-theme="green"] {
-  color-scheme: dark;
-  --bg: oklch(0.19 0.03 160);
-  --panel: oklch(0.24 0.04 160);
-  --panel2: oklch(0.28 0.045 160);
-  --line: oklch(0.36 0.05 160);
-  --acc: oklch(0.79 0.16 160);
-  --acc2: oklch(0.85 0.17 152);
-  --onacc: oklch(0.2 0.05 160);
-  --txt: oklch(0.96 0.02 155);
-  --mut: oklch(0.76 0.04 160);
-  --cold: oklch(0.27 0.04 160);
-  --user: oklch(0.34 0.06 160);
-}
 [data-theme="xmas"] {
   color-scheme: dark;
   --bg: oklch(0.21 0.04 160);
@@ -138,6 +124,22 @@
   --user: oklch(0.92 0.04 222);
   --gold: oklch(0.62 0.14 78);
 }
+
+/* Gemello AGI palettes. Dark surfaces inherit myLai defaults; low-luminance
+   coffee/earth accents are lifted for legibility without changing their hue. */
+[data-theme="scuderia"] { --acc: hsl(0 100% 68%); --acc2: hsl(15 100% 65%); --onacc: hsl(0 45% 12%); --user: hsl(0 35% 24%); }
+[data-theme="gold"] { --acc: hsl(45 100% 50%); --acc2: hsl(25 100% 65%); --onacc: hsl(35 60% 12%); --user: hsl(40 35% 24%); }
+[data-theme="rainbow"] { --acc: hsl(0 100% 72%); --acc2: hsl(200 100% 65%); --onacc: hsl(0 45% 12%); --user: hsl(240 30% 25%); --theme-gradient: linear-gradient(135deg, hsl(0 100% 68%), hsl(30 100% 65%), hsl(60 100% 60%), hsl(120 70% 65%), hsl(200 100% 70%), hsl(240 100% 80%)); }
+[data-theme="platis"] { --acc: hsl(60 100% 49%); --acc2: hsl(55 100% 55%); --onacc: hsl(50 50% 12%); --user: hsl(55 35% 24%); }
+[data-theme="pink"] { --acc: hsl(330 80% 75%); --acc2: hsl(350 70% 70%); --onacc: hsl(330 45% 12%); --user: hsl(330 35% 24%); }
+[data-theme="earth"] { --bg: hsl(120 15% 10%); --panel: hsl(120 15% 14%); --panel2: hsl(120 15% 19%); --line: hsl(120 15% 28%); --acc: hsl(120 45% 65%); --acc2: hsl(130 50% 70%); --onacc: hsl(120 40% 10%); --cold: hsl(120 15% 18%); --user: hsl(120 25% 24%); }
+[data-theme="emerald"] { --acc: hsl(160 100% 40%); --acc2: hsl(90 80% 50%); --onacc: hsl(160 50% 10%); --user: hsl(160 35% 24%); }
+[data-theme="coffee"] { --bg: hsl(14 20% 10%); --panel: hsl(14 20% 14%); --panel2: hsl(14 20% 19%); --line: hsl(20 20% 28%); --acc: hsl(14 68% 70%); --acc2: hsl(20 60% 72%); --onacc: hsl(14 40% 12%); --cold: hsl(14 20% 18%); --user: hsl(14 30% 24%); }
+[data-theme="sky"] { --acc: hsl(200 100% 60%); --acc2: hsl(220 90% 75%); --onacc: hsl(200 50% 10%); --user: hsl(200 35% 24%); }
+[data-theme="bw"] { --bg: hsl(0 0% 8%); --panel: hsl(0 0% 13%); --panel2: hsl(0 0% 19%); --line: hsl(0 0% 35%); --acc: hsl(0 0% 100%); --acc2: hsl(0 0% 70%); --onacc: hsl(0 0% 8%); --txt: hsl(0 0% 100%); --mut: hsl(0 0% 75%); --gold: hsl(0 0% 85%); --cold: hsl(0 0% 17%); --user: hsl(0 0% 24%); }
+[data-theme="mobile"] { color-scheme: light; --bg: hsl(0 0% 98%); --panel: hsl(0 0% 100%); --panel2: hsl(220 14% 92%); --line: hsl(220 13% 87%); --acc: hsl(213 94% 48%); --acc2: hsl(213 80% 40%); --onacc: hsl(0 0% 100%); --txt: hsl(220 15% 20%); --mut: hsl(220 10% 40%); --warn: oklch(0.56 0.14 70); --err: oklch(0.56 0.22 27); --gold: oklch(0.62 0.14 78); --cold: hsl(220 14% 92%); --user: hsl(213 65% 93%); }
+[data-theme="rainbow"] .btn:not(.ghost) { background: var(--theme-gradient); color: hsl(0 0% 8%); }
+[data-theme="rainbow"] .ml-brand .my { background: var(--theme-gradient); background-clip: text; color: transparent; }
 
 :root {
   --radius: 0.75rem;

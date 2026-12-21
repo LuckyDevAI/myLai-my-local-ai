@@ -16,10 +16,10 @@ import { SimEngine, type EngineSnapshot, type LogEvent } from "@/lib/mylai/sim-e
 import { SimTrainer, type TrainSnapshot } from "@/lib/mylai/sim-trainer";
 import { TrainerError, getJob, startJob, stopJob } from "@/lib/mylai/trainer-client";
 import { canSendToken } from "@/lib/mylai/trainer-rules";
+import { THEME_IDS, type ThemeId } from "@/lib/mylai/themes";
 
 // ---------------------------------------------------------------- types
-export type ThemeId = "dark" | "green" | "xmas" | "light";
-export const THEME_IDS: ThemeId[] = ["light", "dark", "green", "xmas"];
+export { THEME_IDS, type ThemeId } from "@/lib/mylai/themes";
 export interface LogLine { id: string; at: number; level: "info" | "warn" | "err"; text: string }
 export interface RunRecord { id: string; type: "inference" | "train"; date: string; model: string; method: string; dur: number; tokens: number; tps: number | null; loss: number | null; steps?: number; simulated: boolean; stopped?: boolean }
 export interface ChatBubble { id: string; role: "user" | "assistant"; content: string; stats?: { ttft: number; tps: number; sim: boolean } }
