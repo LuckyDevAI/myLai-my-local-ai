@@ -2,11 +2,12 @@ import { useRef, useState } from "react";
 import { HelpCircle, X } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import { APP_REPO, APP_VERSION } from "@/lib/mylai/app-config";
-import { FAQ_IDS, issueUrl, matchFaq } from "@/lib/mylai/help";
+import { COLIBRI_GUIDE_URL, FAQ_IDS, HELP_GUIDE, guideAnswer, guideContext, issueUrl, matchFaq } from "@/lib/mylai/help";
 import { newId } from "@/lib/mylai/ids";
 import { streamChat } from "@/lib/mylai/live";
 import { Sel } from "./ui";
 import { useApp } from "./store";
+import { CopyButton } from "./CopyButton";
 
 type Tab = "chat" | "faq" | "report";
 interface Bubble { id: string; role: "user" | "assistant"; text: string; source?: "faq" | "model" }
@@ -31,6 +32,12 @@ export function HelpWidget() {
     setInput("");
     setBubbles((b) => [...b, { id: newId(), role: "user", text: question }]);
     scroll();
+    const instructions = guideAnswer(question, lang);
+    if (instructions) {
+      setBubbles((b) => [...b, { id: newId(), role: "assistant", text: instructions, source: "faq" }]);
+      scroll();
+      return;
+    }
     const hit = matchFaq(question, lang);
     if (hit) {
       setBubbles((b) => [...b, { id: newId(), role: "assistant", text: t(`faq.${hit}.a`), source: "faq" }]);
@@ -42,7 +49,7 @@ export function HelpWidget() {
       const id = newId();
       setThinking(true);
       setBubbles((b) => [...b, { id, role: "assistant", text: "", source: "model" }]);
-      const facts = FAQ_IDS.map((f) => `Q: ${t(`faq.${f}.q`)}\nA: ${t(`faq.${f}.a`)}`).join("\n");
+      const facts = guideContext(lang) + "\n\n" + FAQ_IDS.map((f) => `Q: ${t(`faq.${f}.q`)}\nA: ${t(`faq.${f}.a`)}`).join("\n");
       try {
         await streamChat({
           base: app.cfg.liveBase, model: app.apiModel, temperature: 0.2, maxTokens: 300, signal: AbortSignal.timeout(60000),
@@ -86,10 +93,15 @@ export function HelpWidget() {
             <>
               <div className="flex-1 space-y-2 overflow-y-auto p-4" aria-live="polite">
                 <div className="msg a !max-w-full">{t("help.greeting")}</div>
+                {!bubbles.length ? <div className="flex flex-wrap gap-2">{HELP_GUIDE.map((item) => <button key={item.id} type="button" className="btn ghost !text-xs" onClick={() => {
+                  setBubbles((b) => [...b, { id: newId(), role: "assistant", text: L(item.it, item.en), source: "faq" }]);
+                  scroll();
+                }}>{L(item.itTitle, item.enTitle)}</button>)}</div> : null}
                 {bubbles.map((b) => (
                   <div key={b.id} className={"msg !max-w-full " + (b.role === "user" ? "u" : "a")}>
                     {b.text || "…"}
                     {b.source === "model" ? <div className="meta">{L("Risposta del modello locale: può contenere errori.", "Answer from the local model: it may contain mistakes.")}</div> : null}
+                    {b.role === "assistant" && b.text ? <CopyButton text={b.text} /> : null}
                   </div>
                 ))}
                 <div ref={endRef} />
@@ -102,6 +114,11 @@ export function HelpWidget() {
           ) : null}
           {tab === "faq" ? (
             <div className="flex-1 space-y-3 overflow-y-auto p-4">
+              {HELP_GUIDE.map((item) => <details key={item.id} className="rounded-xl border border-border p-3">
+                <summary className="cursor-pointer text-sm font-semibold">{L(item.itTitle, item.enTitle)}</summary>
+                <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{L(item.it, item.en)}</p>
+              </details>)}
+              <a href={COLIBRI_GUIDE_URL} target="_blank" rel="noopener noreferrer" className="linkbtn">{L("Fonte: guida ufficiale colibri", "Source: official colibri guide")}</a>
               {FAQ_IDS.map((id) => (
                 <details key={id} className="rounded-xl border border-border p-3">
                   <summary className="cursor-pointer text-sm font-semibold">{t(`faq.${id}.q`)}</summary>

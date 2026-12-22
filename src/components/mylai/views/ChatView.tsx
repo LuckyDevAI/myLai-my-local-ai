@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useI18n } from "@/lib/i18n";
 import { fmtTps } from "@/lib/mylai/format";
 import { useApp } from "../store";
+import { CopyButton } from "../CopyButton";
 
 export function ChatView() {
   const app = useApp();
@@ -43,6 +44,7 @@ export function ChatView() {
             <div key={m.id} className={"msg " + (m.role === "user" ? "u" : "a")}>
               {m.content || (app.busy && i === app.msgs.length - 1 ? "…" : "")}
               {m.stats ? <div className="meta">{m.stats.sim ? L("Simulazione", "Simulation") : L("Motore reale", "Real engine")} · {fmtTps(m.stats.tps)} token/s · {L("primo token", "first token")} {m.stats.ttft} ms</div> : null}
+              {m.role === "assistant" && m.content ? <CopyButton text={m.content} /> : null}
             </div>
           ))}
           <div ref={endRef} />
