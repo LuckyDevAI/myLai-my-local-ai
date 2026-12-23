@@ -5,6 +5,7 @@
   "nav.inference": "Inferencia",
   "nav.train": "Entrenar",
   "nav.history": "Historial",
+  "nav.statistics": "Estadísticas",
   "nav.logs": "Registros",
   "nav.settings": "Ajustes",
   "menu.open": "Menú de ajustes",

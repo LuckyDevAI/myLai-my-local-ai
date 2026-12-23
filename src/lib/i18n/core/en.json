@@ -5,6 +5,7 @@
   "nav.inference": "Inference",
   "nav.train": "Train",
   "nav.history": "History",
+  "nav.statistics": "Statistics",
   "nav.logs": "Logs",
   "nav.settings": "Settings",
   "menu.open": "Settings menu",

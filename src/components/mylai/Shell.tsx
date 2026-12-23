@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { Brain, ChevronRight, Palette, FlaskConical, GraduationCap, History, Info, LifeBuoy, MessageSquare, Minus, Power, RefreshCw, ScrollText, Settings, SlidersHorizontal, Square, Copy, X, Zap } from "lucide-react";
+import { BarChart3, Brain, ChevronRight, Palette, FlaskConical, GraduationCap, History, Info, LifeBuoy, MessageSquare, Minus, Power, RefreshCw, ScrollText, Settings, SlidersHorizontal, Square, Copy, X, Zap } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useI18n } from "@/lib/i18n";
 import { COMPANY_URL } from "@/lib/mylai/app-config";
@@ -11,10 +11,10 @@ import { Tutorial } from "./Tutorial";
 import { useApp } from "./store";
 import { ThemePicker } from "./ThemePicker";
 
-export const VIEWS = ["chat", "hub", "inference", "train", "history", "logs", "settings"] as const;
+export const VIEWS = ["chat", "hub", "inference", "train", "history", "statistics", "logs", "settings"] as const;
 export type View = (typeof VIEWS)[number];
 
-const NAV: [View, typeof Brain][] = [["chat", MessageSquare], ["hub", Brain], ["inference", Zap], ["train", FlaskConical], ["history", History], ["logs", ScrollText], ["settings", SlidersHorizontal]];
+const NAV: [View, typeof Brain][] = [["chat", MessageSquare], ["hub", Brain], ["inference", Zap], ["train", FlaskConical], ["history", History], ["statistics", BarChart3], ["logs", ScrollText], ["settings", SlidersHorizontal]];
 const GARLAND = ["var(--err)", "var(--gold)", "var(--acc)", "oklch(0.8 0.15 150)", "var(--err)", "var(--gold)", "var(--acc)", "oklch(0.8 0.15 150)", "var(--err)", "var(--gold)"];
 
 function WindowControls() {

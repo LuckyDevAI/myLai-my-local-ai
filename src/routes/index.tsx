@@ -9,14 +9,19 @@ import { HubView } from "@/components/mylai/views/HubView";
 import { InferenceView } from "@/components/mylai/views/InferenceView";
 import { SettingsView } from "@/components/mylai/views/SettingsView";
 import { TrainView } from "@/components/mylai/views/TrainView";
+import { StatisticsView } from "@/components/mylai/views/StatisticsView";
 import { I18nProvider } from "@/lib/i18n";
 
 const isView = (value: unknown): value is View => typeof value === "string" && (VIEWS as readonly string[]).includes(value);
 
 export const Route = createFileRoute("/")({
-  validateSearch: (search: Record<string, unknown>): { view?: View } => {
+  validateSearch: (search: Record<string, unknown>): { view?: View; period?: string; includeSim?: boolean } => {
     const view = search["view"];
-    return isView(view) ? { view } : {};
+    return {
+      ...(isView(view) ? { view } : {}),
+      ...(typeof search["period"] === "string" ? { period: search["period"] } : {}),
+      ...(typeof search["includeSim"] === "boolean" ? { includeSim: search["includeSim"] } : {}),
+    };
   },
   head: () => ({
     meta: [
@@ -51,6 +56,7 @@ function Index() {
           {view === "inference" ? <InferenceView /> : null}
           {view === "train" ? <TrainView /> : null}
           {view === "history" ? <HistoryView /> : null}
+          {view === "statistics" ? <StatisticsView /> : null}
           {view === "logs" ? <LogsView /> : null}
           {view === "settings" ? <SettingsView /> : null}
         </Shell>

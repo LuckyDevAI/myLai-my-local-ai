@@ -64,7 +64,7 @@ function useStore() {
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const loaded = useRef(false);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     const saved = localStorage.getItem("mylai.theme") as ThemeId | null;
@@ -73,20 +73,20 @@ function useStore() {
     setTc(load("mylai.train", DEFAULT_TRAIN));
     setRuns(loadRuns());
     if (!localStorage.getItem("mylai.tutorialDone")) setTutorialOpen(true);
-    loaded.current = true;
+    setLoaded(true);
   }, []);
   useEffect(() => {
     document.documentElement.dataset["theme"] = theme;
   }, [theme]);
   useEffect(() => {
-    if (loaded.current) localStorage.setItem("mylai.cfg", JSON.stringify(cfg));
-  }, [cfg]);
+    if (loaded) localStorage.setItem("mylai.cfg", JSON.stringify(cfg));
+  }, [cfg, loaded]);
   useEffect(() => {
-    if (loaded.current) localStorage.setItem("mylai.train", JSON.stringify(tc));
-  }, [tc]);
+    if (loaded) localStorage.setItem("mylai.train", JSON.stringify(tc));
+  }, [tc, loaded]);
   useEffect(() => {
-    if (loaded.current) localStorage.setItem("mylai.runs", JSON.stringify(runs));
-  }, [runs]);
+    if (loaded) localStorage.setItem("mylai.runs", JSON.stringify(runs));
+  }, [runs, loaded]);
 
   const setTheme = useCallback((next: ThemeId) => {
     localStorage.setItem("mylai.theme", next);
@@ -325,6 +325,7 @@ function useStore() {
       setApiModel(model);
       startTs.current = Date.now();
       setLiveStats({ tps: 0, ttft: 0, tokens: 0 });
+      setHist([]);
       setRunning(true);
       pushLog("info", T(`Motore pronto su ${cfg.liveBase} (${model})`, `Engine ready on ${cfg.liveBase} (${model})`));
       return true;
@@ -399,19 +400,31 @@ function useStore() {
     const t0 = performance.now();
     let first = 0;
     let chars = 0;
+    const previousTokens = liveStatsRef.current.tokens;
+    let lastSample = t0;
+    const report = () => {
+      const elapsed = (performance.now() - (first || t0)) / 1000;
+      const tps = chars / 3.5 / Math.max(0.1, elapsed);
+      setLiveStats({ tps, ttft: first ? first - t0 : 0, tokens: previousTokens + chars / 3.5 });
+      setHist((h) => [...h, tps].slice(-160));
+    };
     try {
       const messages: ChatMessage[] = [{ role: "system", content: "You are a helpful assistant running locally inside the myLai desktop app. Answer in the language of the user, concisely." }, ...history.map((m) => ({ role: m.role, content: m.content }))];
       await streamChat({ base: cfg.liveBase, model: apiModel, messages, temperature: cfg.temp, maxTokens: cfg.maxTok, signal: controller.signal, onToken: (d) => {
         if (!first) first = performance.now();
         chars += d.length;
         append(d);
+        if (performance.now() - lastSample >= 250) {
+          report();
+          lastSample = performance.now();
+        }
       } });
       const dur = (performance.now() - t0) / 1000;
-      const tokens = chars / 3.5;
-      const tps = tokens / Math.max(0.1, dur - (first ? first - t0 : 0) / 1000);
-      setLiveStats((st) => ({ tps, ttft: first ? first - t0 : 0, tokens: st.tokens + tokens }));
+      const tps = chars / 3.5 / Math.max(0.1, dur - (first ? first - t0 : 0) / 1000);
+      report();
       finish({ ttft: Math.round(first ? first - t0 : 0), tps, sim: false });
     } catch (error) {
+      if (chars) report();
       if (!(error instanceof DOMException && error.name === "AbortError")) {
         append("\n" + T("Il motore non ha risposto.", "The engine did not answer."));
         pushLog("err", String(error));

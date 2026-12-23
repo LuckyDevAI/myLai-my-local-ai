@@ -5,6 +5,7 @@
   "nav.inference": "추론",
   "nav.train": "학습",
   "nav.history": "기록",
+  "nav.statistics": "통계",
   "nav.logs": "로그",
   "nav.settings": "설정",
   "menu.open": "설정 메뉴",
