@@ -23,6 +23,14 @@ the models that suit your machine, runs them locally and lets you fine-tune your
   the measurement.
 - **Local chat.** Answers are generated on your computer through an OpenAI-compatible API on
   `http://127.0.0.1:8000/v1`.
+- **Local voice dictation (Chat only).** Click the microphone, prepare the speech model once,
+  then start recording. Stop to transcribe; review the text before sending. Setup downloads
+  faster-whisper 1.2.1 from PyPI and Whisper base weights from Hugging Face (and private Python
+  if needed), into a separate environment. Subsequent transcription uses CPU/int8 and local
+  model files with Hugging Face offline mode enabled. Recordings are limited to 2 minutes;
+  microphone tracks stop before transcription, and the temporary WAV is deleted afterwards.
+  Cancel discards the recording. No browser speech-recognition service is used. The browser
+  preview explains the feature but cannot record; it needs the desktop bridge.
 - **Train.** Dataset upload (CSV, JSONL, JSON, TXT, MD), LoRA / QLoRA, simple and advanced
   parameters, YAML configurations, live loss. Real training uses the optional
   [training service](trainer/); without it the run is a simulation and is labelled as one.
@@ -84,6 +92,14 @@ modelli adatti alla tua macchina, li esegue in locale e ti permette di addestrar
   ripete davvero la misura.
 - **Chat in locale.** Le risposte sono generate sul tuo computer tramite un'API compatibile
   OpenAI su `http://127.0.0.1:8000/v1`.
+- **Dettatura locale (solo Chat).** Premi il microfono, prepara una volta il modello vocale,
+  poi inizia a registrare. Ferma per trascrivere e rileggi il testo prima di inviarlo.
+  La preparazione scarica faster-whisper 1.2.1 da PyPI e Whisper base da Hugging Face (e Python
+  privato se manca), in un ambiente separato. Le trascrizioni successive usano CPU/int8 e
+  file locali con modalità offline di Hugging Face attiva. Ogni registrazione dura al massimo
+  2 minuti: il microfono si spegne prima della trascrizione e il WAV temporaneo viene eliminato.
+  Annulla scarta la registrazione. Non usa servizi di riconoscimento del browser.
+  Nell’anteprima browser trovi la spiegazione; per registrare serve l’app desktop.
 - **Addestra.** Caricamento del dataset (CSV, JSONL, JSON, TXT, MD), LoRA / QLoRA, parametri
   semplici e avanzati, configurazioni YAML, loss in tempo reale. L'addestramento reale usa il
   [servizio di addestramento](trainer/) facoltativo; senza, il run è una simulazione ed è

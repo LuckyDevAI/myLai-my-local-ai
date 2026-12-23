@@ -4,16 +4,19 @@ import { useI18n } from "@/lib/i18n";
 import { fmtTps } from "@/lib/mylai/format";
 import { useApp } from "../store";
 import { CopyButton } from "../CopyButton";
+import { VoiceInput } from "../VoiceInput";
 
 export function ChatView() {
   const app = useApp();
   const { L } = useI18n();
   const [input, setInput] = useState("");
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [app.msgs]);
   const send = () => {
+    if (voiceBusy) return;
     void app.sendChat(input);
     if (app.running) setInput("");
   };
@@ -49,10 +52,11 @@ export function ChatView() {
           ))}
           <div ref={endRef} />
         </div>
+        <VoiceInput onText={(text) => setInput((previous) => previous.trim() ? `${previous.trimEnd()} ${text}` : text)} onBusy={setVoiceBusy} />
         <div className="composer">
           <textarea className="inp" value={input} aria-label={L("Messaggio", "Message")} placeholder={L("Scrivi un messaggio… (Invio per inviare)", "Write a message… (Enter to send)")} onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
-          <button type="button" className="btn" disabled={app.busy || !input.trim()} onClick={send}>{L("Invia", "Send")}</button>
+          <button type="button" className="btn" disabled={voiceBusy || app.busy || !input.trim()} onClick={send}>{L("Invia", "Send")}</button>
         </div>
       </div>
     </>

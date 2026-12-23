@@ -13,6 +13,7 @@ const { probeHardware, installedModels, EngineRuntime } = require("./lib/runtime
 const { Settings, TokenVault } = require("./lib/store.cjs");
 const { trainerRequest } = require("./lib/trainer.cjs");
 const { AppUpdates } = require("./lib/updates.cjs");
+const { LocalVoice } = require("./lib/voice.cjs");
 
 // ---------------------------------------------------------------- the interface, served locally
 const PORT = 20000 + ([...app.getName()].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 0) % 12000);
@@ -80,7 +81,7 @@ const server = http.createServer(async (req, res) => {
 
 // ---------------------------------------------------------------- state
 let win = null;
-let settings, vault, runtime, updates;
+let settings, vault, runtime, updates, voice;
 const dirs = () => {
   const data = app.getPath("userData");
   return {
@@ -209,6 +210,10 @@ const handlers = {
   "updates.check": () => updates.check(),
   "updates.download": () => updates.download(),
   "updates.install": () => updates.install(),
+  "voice.status": () => voice.status(),
+  "voice.install": () => voice.install(),
+  "voice.transcribe": (audio) => voice.transcribe(audio),
+  "voice.cancel": () => voice.cancel(),
 };
 
 function registerHandlers() {
@@ -237,6 +242,22 @@ function createWindow() {
   });
   win.on("maximize", () => send({ scope: "window", maximized: true }));
   win.on("unmaximize", () => send({ scope: "window", maximized: false }));
+  // Only our own top-level interface can request audio. No camera or external frames.
+  const session = win.webContents.session;
+  session.setPermissionCheckHandler((contents, permission, origin, details) =>
+    contents === win?.webContents && permission === "media" && origin === ORIGIN &&
+    details.mediaType === "audio" && details.isMainFrame);
+  session.setPermissionRequestHandler((contents, permission, callback, details) => {
+    if (contents !== win?.webContents || permission !== "media" || !details.isMainFrame ||
+        !details.requestingUrl.startsWith(ORIGIN + "/") ||
+        !details.mediaTypes?.length || details.mediaTypes.some((type) => type !== "audio")) return callback(false);
+    dialog.showMessageBox(win, { type: "question", title: "myLai — Microfono / Microphone",
+      message: "Consenti il microfono per la dettatura locale? / Allow the microphone for local dictation?",
+      detail: "L’audio viene elaborato sul computer, non inviato a servizi esterni. / Audio is processed on this computer, not sent to external services.",
+      buttons: ["Non consentire / Deny", "Consenti / Allow"], defaultId: 0, cancelId: 0,
+    }).then(({ response }) => callback(response === 1)).catch(() => callback(false));
+  });
+  win.on("closed", () => voice?.cancel());
   win.webContents.on("will-navigate", (event, url) => {
     if (!url.startsWith(ORIGIN + "/")) {
       event.preventDefault();
@@ -258,11 +279,19 @@ app.on("second-instance", () => {
   if (win?.isMinimized()) win.restore();
   win?.focus();
 });
-app.on("before-quit", () => runtime && runtime.dispose());
+app.on("before-quit", () => { runtime?.dispose(); voice?.cancel(); });
 app.on("window-all-closed", () => app.quit());
 app.whenReady().then(() => {
   settings = new Settings(app.getPath("userData"));
   vault = new TokenVault(app.getPath("userData"), safeStorage);
+  const voiceDir = path.join(app.getPath("userData"), "voice");
+  fs.mkdirSync(voiceDir, { recursive: true });
+  const voiceScript = path.join(voiceDir, "mylai_voice.py");
+  fs.writeFileSync(voiceScript, fs.readFileSync(path.join(__dirname, "py", "mylai_voice.py")));
+  voice = new LocalVoice({ dir: voiceDir, script: voiceScript, onEvent: send,
+    getPython: async (signal) => (await python.detect(dirs().python)) || python.installPrivate({ privateDir: dirs().python, signal,
+      onProgress: (p) => send({ scope: "voice", phase: "python", ...p }) }),
+  });
   const d = dirs();
   runtime = new EngineRuntime({ engineDir: d.engine, modelsDir: d.models, setupHome: d.setupHome, port: config.enginePort, origin: ORIGIN, onEvent: send });
   updates = new AppUpdates({ app, repo: config.appRepo, getMode: () => settings.get().updateMode, onEvent: send, openExternal: (url) => shell.openExternal(url) });

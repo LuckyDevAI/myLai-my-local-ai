@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld("mylai", {
   serve: { status: call("serve.status"), start: call("serve.start"), stop: call("serve.stop"), logs: call("serve.logs") },
   token: { status: call("token.status"), set: call("token.set"), clear: call("token.clear") },
   trainer: { request: call("trainer.request") },
+  voice: { status: call("voice.status"), install: call("voice.install"), transcribe: call("voice.transcribe"), cancel: call("voice.cancel") },
   updates: { get: call("updates.get"), check: call("updates.check"), download: call("updates.download"), install: call("updates.install") },
   onEvent: (listener) => {
     const handler = (_event, payload) => listener(payload);

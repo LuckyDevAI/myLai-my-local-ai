@@ -37,3 +37,4 @@ use the editor.
 - The Hugging Face token never enters interface state or config in the desktop app: `TokenVault` (safeStorage) holds it and `electron/lib/trainer.cjs` attaches it, only to https or loopback.
 - Logic in `src/lib/mylai/` (one concern per file, with tests in `src/test/`), pages in `src/components/mylai/views/`, shared state in `src/components/mylai/store.tsx`.
 - i18n: `t(key)` for core strings present in all 50 `src/lib/i18n/core/*.json`; `L(it, en)` for technical pages. No Lovable Cloud: no backend, no accounts.
+- Voice recognition uses a separate Python venv and fixed faster-whisper model via the desktop bridge; only setup downloads, transcription enforces local files/offline mode, and temporary audio is deleted. Why: Chat dictation must remain local and must not change the engine's Python environment.

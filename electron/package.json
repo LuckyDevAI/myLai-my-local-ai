@@ -44,6 +44,7 @@
       "icon": "build/icon.png",
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
+      "extendInfo": { "NSMicrophoneUsageDescription": "myLai uses the microphone only when you start local dictation in Chat. Audio is transcribed on your computer." },
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist"
     },

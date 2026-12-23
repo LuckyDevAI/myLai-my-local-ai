@@ -24,6 +24,7 @@ export interface DesktopBridge {
   serve: { status(): Promise<ServeStatus>; start(options: { modelId: string; ctx?: number }): Promise<ServeStatus>; stop(): Promise<boolean>; logs(): Promise<string[]> };
   token: { status(): Promise<TokenStatus>; set(token: string): Promise<TokenStatus>; clear(): Promise<TokenStatus> };
   trainer: { request(request: { base: string; method: string; path: string; body?: unknown; withToken?: boolean }): Promise<TrainerResponse> };
+  voice: { status(): Promise<{ ready: boolean; busy: boolean; model: string }>; install(): Promise<{ ready: boolean; busy: boolean; model: string }>; transcribe(audio: ArrayBuffer): Promise<{ text: string; language: string }>; cancel(): Promise<void> };
   updates: { get(): Promise<UpdateState>; check(): Promise<UpdateState>; download(): Promise<UpdateState>; install(): Promise<void> };
   onEvent(listener: (event: DesktopEvent) => void): () => void;
 }
