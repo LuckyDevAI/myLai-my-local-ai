@@ -226,7 +226,7 @@ export function AgentsView() {
   const claudeBlock: Text | null = engineBlock ?? (!status ? null
     : !status.engine.anthropic ? agentErrorText("agent-no-anthropic")
     : !status.claude.installed ? ["Claude Code non è installato su questo computer (il comando claude non è nel PATH).", "Claude Code is not installed on this computer (the claude command is not on the PATH)."]
-    : status.claude.overrides.length ? [`Il file di impostazioni di Claude Code imposta già ${status.claude.overrides.join(", ")}: ha la precedenza sulle variabili, quindi il collegamento non avrebbe effetto. myLai non modifica quel file: togli tu quelle voci, se vuoi usare il motore locale.`, `Claude Code's settings file already sets ${status.claude.overrides.join(", ")}: it wins over the variables, so the connection would have no effect. myLai does not change that file: remove those entries yourself if you want to use the local engine.`]
+    : status.claude.block ? agentErrorText(status.claude.block)
     : !status.terminal ? agentErrorText("no-terminal") : null);
   const clineBlock: Text | null = engineBlock ?? (!status ? null : !status.cline.supported ? agentErrorText("cline-unknown-format") : null);
   const commands = root && model ? claudeCommands(root, model) : null;

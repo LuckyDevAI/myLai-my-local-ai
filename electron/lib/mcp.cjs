@@ -22,9 +22,41 @@ const LIMITS = {
 const PROTOCOL = "2025-06-18";
 // What a started server inherits: enough to find programs and a home folder, nothing else of myLai's own environment.
 const INHERIT = ["PATH", "Path", "PATHEXT", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "USERPROFILE", "USERNAME", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH", "SYSTEMROOT", "SystemRoot", "SYSTEMDRIVE", "PROGRAMFILES", "ProgramFiles", "ComSpec", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"];
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-
 const fail = (code) => new Error(code);
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+// Variables that change which program, library, start-up script or package really runs. The confirmation shows
+// names only, never values, so these are refused outright: at saving and again at starting (a file edited by hand).
+// Compared without regard to case: Windows treats `Path` and `PATH` as one variable.
+const ENV_REFUSED = new Set([
+  // where programs are found, and whose configuration they read
+  "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "WINDIR", "PSMODULEPATH", "__COMPAT_LAYER", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS",
+  // shells
+  "BASH_ENV", "ENV", "ZDOTDIR", "SHELL", "SHELLOPTS", "BASHOPTS", "PS4", "PROMPT_COMMAND", "IFS", "CDPATH", "GLOBIGNORE",
+  // the C library and OpenSSL
+  "GCONV_PATH", "LOCPATH", "NLSPATH", "GLIBC_TUNABLES", "OPENSSL_CONF", "OPENSSL_MODULES", "OPENSSL_ENGINES",
+  // Node.js and its package managers
+  "NODE_OPTIONS", "NODE_PATH", "NODE_REPL_EXTERNAL_MODULE", "ELECTRON_RUN_AS_NODE", "NPM_EXECPATH", "NPM_NODE_EXECPATH", "PNPM_HOME",
+  // Python
+  "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONEXECUTABLE", "PYTHONBREAKPOINT", "PYTHONWARNINGS", "PYTHONINSPECT", "PYTHONPLATLIBDIR", "VIRTUAL_ENV",
+  // Perl, Ruby, Lua, PHP
+  "PERL5LIB", "PERLLIB", "PERL5OPT", "PERL5DB", "RUBYLIB", "RUBYOPT", "GEM_PATH", "GEM_HOME", "BUNDLE_GEMFILE", "LUA_PATH", "LUA_CPATH", "LUA_INIT", "PHPRC", "PHP_INI_SCAN_DIR",
+  // Java and .NET
+  "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_OPTIONS", "JAVA_HOME", "CLASSPATH", "DOTNET_STARTUP_HOOKS", "DOTNET_ROOT", "DOTNET_ADDITIONAL_DEPS",
+  "CORECLR_ENABLE_PROFILING", "CORECLR_PROFILER", "CORECLR_PROFILER_PATH", "COR_ENABLE_PROFILING", "COR_PROFILER", "COR_PROFILER_PATH",
+  // programs that other programs start on request
+  "GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_TEMPLATE_DIR", "GIT_EXTERNAL_DIFF", "GIT_PAGER", "PAGER", "EDITOR", "VISUAL", "BROWSER",
+]);
+const ENV_REFUSED_PREFIX = ["LD_", "DYLD_", "NPM_CONFIG_", "YARN_", "COREPACK_", "BUN_", "DENO_", "PIP_", "PIPX_", "UV_", "GIT_CONFIG_"];
+const refusedEnv = (name) => {
+  const upper = String(name).toUpperCase();
+  return ENV_REFUSED.has(upper) || ENV_REFUSED_PREFIX.some((prefix) => upper.startsWith(prefix));
+};
+/** Throws `mcp-env-not-allowed: NAME, NAME` when a definition names a variable that changes what is executed. */
+function assertEnvAllowed(names) {
+  const refused = (Array.isArray(names) ? names : []).filter(refusedEnv);
+  if (refused.length) throw fail("mcp-env-not-allowed: " + refused.join(", "));
+}
+
 const clean = (value, max) => (typeof value === "string" && value.length <= max && !/[\0\r\n]/.test(value) ? value : null);
 
 /** Checks what the interface sent. Returns the definition and, apart, the secret values. */
@@ -56,6 +88,7 @@ function validateDefinition(input) {
       values[key] = item.value;
     }
   }
+  assertEnvAllowed(envNames);
   return { definition: { name: name.trim(), command: command.trim(), args, cwd, envNames }, values };
 }
 
@@ -339,6 +372,9 @@ class McpManager {
   async start(id) {
     const server = this.find(id);
     if (this.running.has(id) || this.starting.has(id)) return this.view(server, (await this.secrets())[id]);
+    // A definition saved by an older version, or changed in the file by hand, is checked again: nothing is asked, nothing starts.
+    if (!Array.isArray(server.envNames) || server.envNames.some((name) => typeof name !== "string" || !ENV_NAME.test(name))) throw fail("mcp-invalid-env");
+    assertEnvAllowed(server.envNames);
     // What is shown is exactly what is started: resolved once, before the question.
     const launch = resolveLaunch(server, { env: this.env, platform: this.platform });
     const cwd = server.cwd;
@@ -435,4 +471,4 @@ class McpManager {
   }
 }
 
-module.exports = { McpManager, validateDefinition, resolveLaunch, resultText, childEnv, LIMITS };
+module.exports = { McpManager, validateDefinition, refusedEnv, resolveLaunch, resultText, childEnv, LIMITS };

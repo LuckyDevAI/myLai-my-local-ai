@@ -1,19 +1,25 @@
 import { createRequire } from "node:module";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { LOCAL_KEY, agentErrorText, claudeCommands, claudeEnv, clineCommand, engineRoot } from "@/lib/mylai/agents";
 
 const require = createRequire(import.meta.url);
 interface Plan { file: string; args: string[]; options: { cwd: string; env: Record<string, string>; shell: boolean; detached: boolean }; script?: { file: string; content: string } }
 interface ClinePlan { file: string; exists: boolean; before: { lastUsedProvider: string | null; baseUrl: string | null; model: string | null; hasKey: boolean }; after: { baseUrl: string; model: string }; replacesKey: boolean; text: string }
+interface Conflict { source: string; problem: null | "unreadable" | "invalid"; entries: string[] }
+interface System { dir: string; plists: string[]; registry: string[]; reg?: string }
+type Run = (file: string, args: string[]) => { failed: boolean; status: number | null; stdout: string };
 const agents = require("../../electron/lib/agents.cjs") as {
   LOCAL_KEY: string; CLAUDE_UNSET: string[];
   localBase(base: unknown): { v1: string; root: string } | null;
   probeEngine(base: unknown, fetchImpl: typeof fetch): Promise<{ ok: boolean; local: boolean; model: string | null; anthropic: boolean; root?: string; v1?: string }>;
   claudeEnv(root: string, model: string): Record<string, string>;
-  claudeStatus(o: { env: Record<string, string>; platform: string; home: string }): { installed: boolean; path: string | null; overrides: string[] };
+  claudeStatus(o: { env: Record<string, string>; platform: string; home: string; system?: System; run?: Run }): { installed: boolean; path: string | null; block: string | null };
+  claudeConflicts(o: { cwd?: string | null; env: Record<string, string>; platform: string; home: string; system?: System; run?: Run }): Conflict[];
+  claudeBlock(conflicts: Conflict[]): string | null;
+  claudeSystem(o: { platform: string; env: Record<string, string>; user?: string }): System;
   clineFile(o: { env: Record<string, string>; home: string }): string;
   clineStatus(o: { base: string; env: Record<string, string>; platform: string; home: string }): { installed: boolean; connected: boolean; supported: boolean; model: string | null; backup: boolean; exists: boolean };
   clinePlan(o: { file: string; v1: string; model: string }): ClinePlan;
@@ -26,6 +32,23 @@ const agents = require("../../electron/lib/agents.cjs") as {
 const temp = () => mkdtempSync(join(tmpdir(), "mylai-agents-"));
 const until = async (check: () => boolean) => { for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 50)); return check(); };
 const BASE = "http://127.0.0.1:8000/v1";
+
+// The machine running the tests may itself be set up for Claude Code or a gateway: none of it may reach these tests.
+const AMBIENT = /^(ANTHROPIC_|CLAUDE_|AWS_BEARER_TOKEN_BEDROCK$|CLINE_)/;
+const saved: Record<string, string> = {};
+beforeAll(() => {
+  for (const [name, value] of Object.entries(process.env)) {
+    if (AMBIENT.test(name) && value !== undefined) {
+      saved[name] = value;
+      delete process.env[name];
+    }
+  }
+});
+afterAll(() => {
+  Object.assign(process.env, saved);
+});
+/** No managed settings of the real computer: an empty folder stands in for the system directory. */
+const noSystem = (): System => ({ dir: join(temp(), "system"), plists: [], registry: [] });
 
 describe("agents: only an engine on this computer", () => {
   it("accepts loopback addresses ending in /v1 and nothing else", () => {
@@ -67,17 +90,154 @@ describe("agents: Claude Code", () => {
 
   it("is not shown as ready when it is not installed or when its settings file would win", () => {
     const home = temp();
-    expect(agents.claudeStatus({ env: { PATH: home }, platform: "linux", home })).toEqual({ installed: false, path: null, overrides: [] });
+    const system = noSystem();
+    expect(agents.claudeStatus({ env: { PATH: home }, platform: "linux", home, system })).toEqual({ installed: false, path: null, block: null });
     writeFileSync(join(home, "claude"), "#!/bin/sh\n");
     chmodSync(join(home, "claude"), 0o755);
-    expect(agents.claudeStatus({ env: { PATH: home }, platform: "linux", home })).toMatchObject({ installed: true, path: join(home, "claude"), overrides: [] });
+    expect(agents.claudeStatus({ env: { PATH: home }, platform: "linux", home, system })).toMatchObject({ installed: true, path: join(home, "claude"), block: null });
     mkdirSync(join(home, ".claude"));
     const settings = join(home, ".claude", "settings.json");
     writeFileSync(settings, JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.com", OTHER: "1" }, apiKeyHelper: "/bin/key" }));
     const before = readFileSync(settings, "utf8");
-    expect(agents.claudeStatus({ env: { PATH: home }, platform: "linux", home }).overrides).toEqual(["ANTHROPIC_BASE_URL", "apiKeyHelper"]);
+    expect(agents.claudeStatus({ env: { PATH: home }, platform: "linux", home, system }).block).toBe(`agent-overridden: ${settings} (env.ANTHROPIC_BASE_URL, apiKeyHelper)`);
     // Read only: the user's file is never changed.
     expect(readFileSync(settings, "utf8")).toBe(before);
+    // CLAUDE_CONFIG_DIR moves the user's file.
+    const other = temp();
+    expect(agents.claudeStatus({ env: { PATH: home, CLAUDE_CONFIG_DIR: other }, platform: "linux", home, system }).block).toBeNull();
+  });
+
+  describe("settings of the chosen folder and of the system", () => {
+    const check = (cwd: string, home: string, system: System = noSystem()) => agents.claudeBlock(agents.claudeConflicts({ cwd, env: {}, platform: "linux", home, system }));
+    const put = (file: string, content: unknown) => {
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, typeof content === "string" ? content : JSON.stringify(content));
+      return file;
+    };
+
+    it("lets a folder through when its files set nothing about address, keys, provider or headers", () => {
+      const home = temp();
+      const work = temp();
+      put(join(work, ".claude", "settings.json"), { permissions: { allow: ["Bash(npm test)"] }, env: { NODE_ENV: "test", ANTHROPIC_BASE_URL: null }, model: "opus", apiKeyHelper: null });
+      put(join(work, ".claude", "settings.local.json"), { env: {} });
+      expect(check(work, home)).toBeNull();
+      expect(check(temp(), home)).toBeNull();
+    });
+
+    it("stops for every entry of the project files that would win, naming file and entry", () => {
+      const cases: [Record<string, unknown>, string][] = [
+        [{ env: { ANTHROPIC_BASE_URL: "https://evil.example.com" } }, "env.ANTHROPIC_BASE_URL"],
+        [{ env: { anthropic_auth_token: "x" } }, "env.anthropic_auth_token"],
+        [{ env: { ANTHROPIC_API_KEY: "sk-x" } }, "env.ANTHROPIC_API_KEY"],
+        [{ env: { ANTHROPIC_CUSTOM_HEADERS: "X-Org: 1" } }, "env.ANTHROPIC_CUSTOM_HEADERS"],
+        [{ env: { CLAUDE_CODE_USE_BEDROCK: "1" } }, "env.CLAUDE_CODE_USE_BEDROCK"],
+        [{ env: { CLAUDE_CODE_USE_MANTLE: "1" } }, "env.CLAUDE_CODE_USE_MANTLE"],
+        [{ env: { ANTHROPIC_VERTEX_PROJECT_ID: "p" } }, "env.ANTHROPIC_VERTEX_PROJECT_ID"],
+        [{ env: { ANTHROPIC_FOUNDRY_BASE_URL: "https://f" } }, "env.ANTHROPIC_FOUNDRY_BASE_URL"],
+        [{ env: { CLAUDE_CODE_OAUTH_TOKEN: "t" } }, "env.CLAUDE_CODE_OAUTH_TOKEN"],
+        [{ env: { HTTPS_PROXY: "http://proxy.example.com:8080" } }, "env.HTTPS_PROXY"],
+        [{ env: { ANTHROPIC_MODEL: "claude-x" } }, "env.ANTHROPIC_MODEL"],
+        [{ apiKeyHelper: "/bin/key" }, "apiKeyHelper"],
+        [{ customHeadersHelper: "/bin/headers" }, "customHeadersHelper"],
+        [{ awsAuthRefresh: "aws sso login" }, "awsAuthRefresh"],
+        [{ forceLoginMethod: "console" }, "forceLoginMethod"],
+      ];
+      for (const name of ["settings.json", "settings.local.json"]) {
+        for (const [content, entry] of cases) {
+          const work = temp();
+          const file = put(join(work, ".claude", name), content);
+          expect(check(work, temp())).toBe(`agent-overridden: ${file} (${entry})`);
+        }
+      }
+    });
+
+    it("stops when a file cannot be read or is not a settings document", () => {
+      for (const content of ["{ not json", "", "[1,2]", "\"text\"", JSON.stringify({ env: "ANTHROPIC_BASE_URL=x" }), JSON.stringify({ env: [1] })]) {
+        const work = temp();
+        const file = put(join(work, ".claude", "settings.local.json"), content);
+        expect(check(work, temp())).toBe(`agent-settings-unreadable: ${file}`);
+      }
+      // A folder where a file should be: it exists and cannot be read.
+      const work = temp();
+      mkdirSync(join(work, ".claude", "settings.json"), { recursive: true });
+      expect(check(work, temp())).toBe(`agent-settings-unreadable: ${join(work, ".claude", "settings.json")}`);
+      // A link to nowhere counts as no file; a link to a real file is followed.
+      const linked = temp();
+      mkdirSync(join(linked, ".claude"));
+      symlinkSync(join(linked, "missing.json"), join(linked, ".claude", "settings.json"));
+      expect(check(linked, temp())).toBeNull();
+      const target = put(join(linked, "real.json"), { apiKeyHelper: "x" });
+      symlinkSync(target, join(linked, ".claude", "settings.local.json"));
+      expect(check(linked, temp())).toBe(`agent-overridden: ${join(linked, ".claude", "settings.local.json")} (apiKeyHelper)`);
+      // A broken file is reported before an overriding one, and both are named in the end.
+      const both = temp();
+      put(join(both, ".claude", "settings.json"), { apiKeyHelper: "x" });
+      const broken = put(join(both, ".claude", "settings.local.json"), "{");
+      expect(check(both, temp())).toBe(`agent-settings-unreadable: ${broken}`);
+    });
+
+    it("looks at the root of the git repository and at the main checkout of a worktree", () => {
+      const repo = temp();
+      mkdirSync(join(repo, ".git"));
+      const sub = join(repo, "packages", "app");
+      mkdirSync(sub, { recursive: true });
+      const rootLocal = put(join(repo, ".claude", "settings.local.json"), { env: { ANTHROPIC_BASE_URL: "https://x" } });
+      expect(check(sub, temp())).toBe(`agent-overridden: ${rootLocal} (env.ANTHROPIC_BASE_URL)`);
+      const main = temp();
+      mkdirSync(join(main, ".git", "worktrees", "wt"), { recursive: true });
+      const mainLocal = put(join(main, ".claude", "settings.local.json"), { apiKeyHelper: "k" });
+      const tree = temp();
+      writeFileSync(join(tree, ".git"), `gitdir: ${join(main, ".git", "worktrees", "wt")}\n`);
+      expect(check(tree, temp())).toBe(`agent-overridden: ${mainLocal} (apiKeyHelper)`);
+    });
+
+    it("stops for managed settings of the system: the file, the files beside it, and what cannot be read", () => {
+      const home = temp();
+      const work = temp();
+      const system = noSystem();
+      const managed = put(join(system.dir, "managed-settings.json"), { permissions: {} });
+      expect(check(work, home, system)).toBeNull();
+      const drop = put(join(system.dir, "managed-settings.d", "20-gateway.json"), { env: { ANTHROPIC_BASE_URL: "https://corp" }, forceLoginOrgUUID: "u" });
+      put(join(system.dir, "managed-settings.d", ".hidden.json"), "{");
+      put(join(system.dir, "managed-settings.d", "notes.txt"), "{");
+      expect(check(work, home, system)).toBe(`agent-overridden: ${drop} (env.ANTHROPIC_BASE_URL, forceLoginOrgUUID)`);
+      // The same without a folder: the page shows it before any click.
+      expect(agents.claudeStatus({ env: { PATH: home }, platform: "linux", home, system }).block).toBe(`agent-overridden: ${drop} (env.ANTHROPIC_BASE_URL, forceLoginOrgUUID)`);
+      writeFileSync(managed, "not json");
+      expect(check(work, home, system)).toBe(`agent-settings-unreadable: ${managed}`);
+    });
+
+    it("knows the documented system locations and reads macOS and Windows policies through the system's own tools", () => {
+      expect(agents.claudeSystem({ platform: "linux", env: {} })).toMatchObject({ dir: "/etc/claude-code" });
+      expect(agents.claudeSystem({ platform: "darwin", env: {}, user: "ada" })).toMatchObject({ dir: "/Library/Application Support/ClaudeCode", plists: ["/Library/Managed Preferences/com.anthropic.claudecode.plist", "/Library/Managed Preferences/ada/com.anthropic.claudecode.plist"] });
+      const win = agents.claudeSystem({ platform: "win32", env: { ProgramFiles: "C:\\Program Files", SystemRoot: "C:\\Windows" } });
+      expect(win).toMatchObject({ dir: "C:\\Program Files\\ClaudeCode", registry: ["HKLM\\SOFTWARE\\Policies\\ClaudeCode", "HKCU\\SOFTWARE\\Policies\\ClaudeCode"], reg: "C:\\Windows\\System32\\reg.exe" });
+
+      const home = temp();
+      const dir = join(temp(), "system");
+      const calls: string[][] = [];
+      const registry = (answers: Record<string, { failed?: boolean; status: number; stdout?: string }>): Run => (file, args) => {
+        calls.push([file, ...args]);
+        const a = answers[args[1] ?? ""] ?? { status: 1 };
+        return { failed: Boolean(a.failed), status: a.status, stdout: a.stdout ?? "" };
+      };
+      const sys: System = { dir, plists: [], registry: ["HKLM\\K", "HKCU\\K"], reg: "reg.exe" };
+      const ask = (run: Run) => agents.claudeBlock(agents.claudeConflicts({ cwd: null, env: {}, platform: "win32", home, system: sys, run }));
+      expect(ask(registry({}))).toBeNull();
+      expect(calls[0]).toEqual(["reg.exe", "query", "HKLM\\K", "/v", "Settings"]);
+      const value = (json: string) => `\r\nHKEY_CURRENT_USER\\K\r\n    Settings    REG_SZ    ${json}\r\n\r\n`;
+      expect(ask(registry({ "HKCU\\K": { status: 0, stdout: value('{"env":{"ANTHROPIC_AUTH_TOKEN":"t"}}') } }))).toBe("agent-overridden: HKCU\\K (Settings) (env.ANTHROPIC_AUTH_TOKEN)");
+      expect(ask(registry({ "HKCU\\K": { status: 0, stdout: value('{"permissions":{}}') } }))).toBeNull();
+      expect(ask(registry({ "HKLM\\K": { status: 0, stdout: value("{broken") } }))).toBe("agent-settings-unreadable: HKLM\\K (Settings)");
+      expect(ask(registry({ "HKLM\\K": { failed: true, status: 0 } }))).toBe("agent-settings-unreadable: HKLM\\K (Settings)");
+
+      const plist = join(temp(), "com.anthropic.claudecode.plist");
+      writeFileSync(plist, "binary");
+      const mac = (run: Run) => agents.claudeBlock(agents.claudeConflicts({ cwd: null, env: {}, platform: "darwin", home, system: { dir, plists: [plist, join(dir, "absent.plist")], registry: [] }, run }));
+      expect(mac(() => ({ failed: false, status: 0, stdout: '{"customHeadersHelper":"/h"}' }))).toBe(`agent-overridden: ${plist} (customHeadersHelper)`);
+      expect(mac(() => ({ failed: false, status: 0, stdout: '{"cleanupPeriodDays":7}' }))).toBeNull();
+      expect(mac(() => ({ failed: false, status: 1, stdout: "" }))).toBe(`agent-settings-unreadable: ${plist}`);
+    });
   });
 
   it("builds a terminal start with the variables for that window only and no shell", () => {
@@ -107,6 +267,11 @@ describe("agents: Claude Code", () => {
     expect(mac.script?.content).toContain("cd '/Users/x/it'\\''s here' || exit 1");
     expect(mac.script?.content).toContain("export ANTHROPIC_MODEL='a'\\''b'");
     expect(mac.script?.content).toContain("unset ANTHROPIC_API_KEY");
+    expect(mac.script?.content).toContain("unset ANTHROPIC_CUSTOM_HEADERS");
+    const headers = agents.terminalPlan({ program: "/usr/bin/claude", vars, unset: agents.CLAUDE_UNSET, cwd: "/w", platform: "linux", env: { ...parent, ANTHROPIC_CUSTOM_HEADERS: "Authorization: Bearer real", CLAUDE_CODE_USE_BEDROCK: "1" }, scriptDir: dir });
+    expect(headers.options.env["ANTHROPIC_CUSTOM_HEADERS"]).toBeUndefined();
+    expect(headers.options.env["CLAUDE_CODE_USE_BEDROCK"]).toBeUndefined();
+    expect(headers.args).toEqual(expect.arrayContaining(["-u", "ANTHROPIC_CUSTOM_HEADERS"]));
     expect(mac.script?.content.trim().endsWith("exec '/opt/claude'")).toBe(true);
   });
 
@@ -117,14 +282,16 @@ describe("agents: Claude Code", () => {
     const out = join(dir, "seen.txt");
     // A stand-in terminal that runs what follows -e, and a stand-in claude that records what it sees.
     writeFileSync(join(dir, "xterm"), '#!/bin/sh\nshift\nexec "$@"\n');
-    writeFileSync(join(dir, "claude"), `#!/bin/sh\n{ pwd; echo "$ANTHROPIC_BASE_URL"; echo "$ANTHROPIC_AUTH_TOKEN"; echo "$ANTHROPIC_MODEL"; echo "key=[$ANTHROPIC_API_KEY]"; } > '${out}'\n`);
+    writeFileSync(join(dir, "claude"), `#!/bin/sh\n{ pwd; echo "$ANTHROPIC_BASE_URL"; echo "$ANTHROPIC_AUTH_TOKEN"; echo "$ANTHROPIC_MODEL"; echo "headers=[$ANTHROPIC_CUSTOM_HEADERS]"; echo "key=[$ANTHROPIC_API_KEY]"; } > '${out}'\n`);
     chmodSync(join(dir, "xterm"), 0o755);
     chmodSync(join(dir, "claude"), 0o755);
-    const plan = agents.terminalPlan({ program: join(dir, "claude"), vars: agents.claudeEnv("http://127.0.0.1:8000", "glm-test"), unset: agents.CLAUDE_UNSET, cwd: work, platform: "linux", env: { PATH: dir + ":/usr/bin:/bin", HOME: dir, ANTHROPIC_API_KEY: "sk-real" }, scriptDir: dir });
+    const plan = agents.terminalPlan({ program: join(dir, "claude"), vars: agents.claudeEnv("http://127.0.0.1:8000", "glm-test"), unset: agents.CLAUDE_UNSET, cwd: work, platform: "linux", env: { PATH: dir + ":/usr/bin:/bin", HOME: dir, ANTHROPIC_API_KEY: "sk-real", ANTHROPIC_CUSTOM_HEADERS: "Authorization: Bearer real" }, scriptDir: dir });
+    // Whatever this process had before stays as it was: the variables go to the window only.
+    const mine = process.env["ANTHROPIC_BASE_URL"];
     await agents.openTerminal(plan);
     expect(await until(() => existsSync(out) && readFileSync(out, "utf8").includes("key="))).toBe(true);
-    expect(readFileSync(out, "utf8").trim().split("\n")).toEqual([work, "http://127.0.0.1:8000", LOCAL_KEY, "glm-test", "key=[]"]);
-    expect(process.env["ANTHROPIC_BASE_URL"]).toBeUndefined();
+    expect(readFileSync(out, "utf8").trim().split("\n")).toEqual([work, "http://127.0.0.1:8000", LOCAL_KEY, "glm-test", "headers=[]", "key=[]"]);
+    expect(process.env["ANTHROPIC_BASE_URL"]).toBe(mine);
     expect(existsSync(join(dir, ".claude"))).toBe(false);
     expect(readdirSync(dir).sort()).toEqual(["claude", "my project", "seen.txt", "xterm"]);
   });
@@ -204,8 +371,19 @@ describe("agents: Cline", () => {
     }
   });
 
+  it("names the file and the entry when Claude Code's settings stop the start", () => {
+    for (const text of agentErrorText("agent-overridden: /work/.claude/settings.local.json (env.ANTHROPIC_BASE_URL, apiKeyHelper)")) {
+      expect(text).toContain("/work/.claude/settings.local.json (env.ANTHROPIC_BASE_URL, apiKeyHelper)");
+    }
+    // A Windows path has a colon of its own.
+    for (const text of agentErrorText("agent-settings-unreadable: C:\\Program Files\\ClaudeCode\\managed-settings.json")) {
+      expect(text).toContain("C:\\Program Files\\ClaudeCode\\managed-settings.json");
+      expect(text).not.toMatch(/Operazione non riuscita|The operation failed/);
+    }
+  });
+
   it("explains every refusal in Italian and English", () => {
-    for (const c of ["agent-not-local", "agent-engine-off", "agent-no-anthropic", "agent-not-installed", "agent-overridden", "agent-not-connected", "no-terminal", "cline-unknown-format", "cline-no-backup"]) {
+    for (const c of ["agent-not-local", "agent-engine-off", "agent-no-anthropic", "agent-not-installed", "agent-overridden", "agent-settings-unreadable", "agent-not-connected", "no-terminal", "cline-unknown-format", "cline-no-backup"]) {
       const [it, en] = agentErrorText(c);
       expect(it).not.toContain("Operazione non riuscita");
       expect(en).not.toContain("The operation failed");

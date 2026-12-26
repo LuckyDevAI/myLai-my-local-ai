@@ -49,12 +49,23 @@ export const clineCommand = (v1: string, model: string) => `cline auth -p openai
 
 /** Why a connection was not made: [Italian, English]. */
 export function agentErrorText(code: string): [string, string] {
-  switch (code) {
+  const at = code.indexOf(":");
+  const key = at < 0 ? code : code.slice(0, at).trim();
+  // After the colon: the files and entries found by the desktop app, as `file (entry, entry); file (entry)`.
+  const tail = at < 0 ? "" : code.slice(at + 1).trim();
+  switch (key) {
     case "agent-not-local": return ["Il collegamento con un clic vale solo per un motore su questo computer (http://127.0.0.1…/v1).", "One-click connection works only with an engine on this computer (http://127.0.0.1…/v1)."];
     case "agent-engine-off": return ["Il motore non risponde: avvialo dalla pagina Inferenza.", "The engine does not answer: start it from the Inference page."];
     case "agent-no-anthropic": return ["Questo motore non offre l'API in formato Anthropic (/v1/messages) che Claude Code richiede.", "This engine does not offer the Anthropic-format API (/v1/messages) that Claude Code needs."];
     case "agent-not-installed": return ["Il programma non è installato su questo computer, o non è nel PATH.", "The program is not installed on this computer, or it is not on the PATH."];
-    case "agent-overridden": return ["Il file di impostazioni di Claude Code contiene già un indirizzo o una credenziale: ha la precedenza sulle variabili e il collegamento non avrebbe effetto.", "Claude Code's settings file already holds an address or a credential: it wins over the variables and the connection would have no effect."];
+    case "agent-overridden": return [
+      "Claude Code non viene avviato: le sue impostazioni fissano già indirizzo, chiavi, provider o header, e hanno la precedenza sulle variabili della finestra" + (tail ? ". File e voci: " + tail + "." : ".") + " myLai non modifica questi file: togli tu quelle voci, oppure scegli un'altra cartella.",
+      "Claude Code is not started: its settings already fix an address, keys, a provider or headers, and they win over the variables of the window" + (tail ? ". Files and entries: " + tail + "." : ".") + " myLai does not change these files: remove those entries yourself, or choose another folder.",
+    ];
+    case "agent-settings-unreadable": return [
+      "Claude Code non viene avviato: un file di impostazioni che Claude Code legge non si può leggere o non è valido, quindi non posso sapere dove porterebbe la sessione" + (tail ? ". File: " + tail + "." : ".") + " Correggilo o rimuovilo, poi riprova.",
+      "Claude Code is not started: a settings file that Claude Code reads cannot be read or is not valid, so there is no way to know where it would take the session" + (tail ? ". File: " + tail + "." : ".") + " Fix or remove it, then try again.",
+    ];
     case "agent-not-connected": return ["Cline non è ancora collegato al motore locale.", "Cline is not connected to the local engine yet."];
     case "no-terminal": return ["Non ho trovato un terminale da aprire. Copia il comando e incollalo in un terminale.", "No terminal to open was found. Copy the command and paste it into a terminal."];
     case "cline-unknown-format": return ["Il file di configurazione di Cline ha un formato che myLai non conosce: non lo modifico. Usa il comando qui sotto.", "Cline's configuration file has a format myLai does not know: it is left untouched. Use the command below."];

@@ -13,7 +13,7 @@ export interface Licenses { mylai: { license: string; notice: string }; colibri:
 export interface TrainerResponse { ok: boolean; status: number; data: unknown }
 export interface AgentsStatus {
   engine: { ok: boolean; local: boolean; model: string | null; anthropic: boolean };
-  claude: { installed: boolean; path: string | null; overrides: string[] };
+  claude: { installed: boolean; path: string | null; block: string | null };
   cline: { installed: boolean; file: string; exists: boolean; supported: boolean; connected: boolean; model: string | null; backup: boolean; restore: { existed: boolean; savedAt: string | null } | null };
   terminal: boolean;
 }

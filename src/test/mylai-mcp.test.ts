@@ -18,6 +18,7 @@ interface Manager {
 const mcp = require("../../electron/lib/mcp.cjs") as {
   McpManager: new (o: { dir: string; vault: unknown; confirm: (r: Request, s: AbortSignal) => Promise<boolean>; env?: Record<string, string>; platform?: string; spawnImpl?: Spawn; onEvent?: (e: unknown) => void }) => Manager;
   validateDefinition(input: unknown): { definition: { name: string; command: string; args: string[] }; values: Record<string, string> };
+  refusedEnv(name: string): boolean;
   resolveLaunch(d: { command: string; args: string[]; cwd?: string | null }, o: { env: Record<string, string>; platform: string }): { file: string; args: string[] };
   LIMITS: { shownChars: number };
 };
@@ -130,6 +131,71 @@ describe("MCP servers: starting a program", () => {
     mkdirSync(join(dir, "node_modules/npm/bin"), { recursive: true });
     writeFileSync(join(dir, "node_modules/npm/bin/npx-cli.js"), "");
     expect(mcp.resolveLaunch({ command: "npx", args: ["-y", "pkg"] }, { env, platform: "win32" })).toEqual({ file: join(dir, "node.exe"), args: [join(dir, "node_modules/npm/bin/npx-cli.js"), "-y", "pkg"] });
+  });
+});
+
+describe("MCP servers: variables that change what is executed", () => {
+  const REFUSED = ["PATH", "Path", "PATHEXT", "ComSpec", "comspec", "NODE_OPTIONS", "node_options", "NODE_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "ld_audit", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "BASH_ENV", "ENV", "npm_config_registry", "NPM_CONFIG_PREFIX", "npm_config_script_shell",
+    "HOME", "USERPROFILE", "PERL5OPT", "RUBYOPT", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "DOTNET_STARTUP_HOOKS", "GIT_SSH_COMMAND", "BUN_OPTIONS", "UV_INDEX_URL", "PIP_INDEX_URL", "YARN_RC_FILENAME", "ELECTRON_RUN_AS_NODE", "GLIBC_TUNABLES", "OPENSSL_CONF", "ZDOTDIR", "PYTHONWARNINGS"];
+  const ALLOWED = ["API_KEY", "GITHUB_TOKEN", "NPM_TOKEN", "NODE_ENV", "PYTHONUNBUFFERED", "PYTHONIOENCODING", "DATABASE_URL", "LANG", "TZ", "DEBUG", "ENVIRONMENT", "PATH_PREFIX", "MY_LD_FLAG", "OPENAI_API_KEY"];
+
+  it("refuses them when saving, whatever the case, and names them", async () => {
+    for (const name of REFUSED) expect(mcp.refusedEnv(name), name).toBe(true);
+    for (const name of ALLOWED) expect(mcp.refusedEnv(name), name).toBe(false);
+    const t = setup();
+    for (const name of REFUSED) expect(await code(t.add({ env: [{ name, value: "x" }] })), name).toBe("mcp-env-not-allowed: " + name);
+    // Also without a value, also beside allowed ones, and all of them are named.
+    expect(await code(t.add({ env: [{ name: "API_KEY", value: "k" }, { name: "Node_Options" }, { name: "LD_PRELOAD", value: "/tmp/x.so" }] }))).toBe("mcp-env-not-allowed: Node_Options, LD_PRELOAD");
+    expect((await t.manager.list()).servers).toEqual([]);
+    expect(existsSync(t.vault.file)).toBe(false);
+    // Editing a saved server cannot add one either: the server stays as it was.
+    const server = await t.add({ env: [{ name: "API_KEY", value: "k" }] });
+    expect(await code(t.manager.save({ id: server.id, name: "Prova", command: NODE, args: [SERVER, t.log], env: [{ name: "NODE_OPTIONS", value: "--require /tmp/x.js" }] }))).toBe("mcp-env-not-allowed: NODE_OPTIONS");
+    expect((await t.manager.list()).servers[0]?.env).toEqual([{ name: "API_KEY", set: true }]);
+    expect(t.asked).toHaveLength(0);
+    expect(t.spawned).toHaveLength(0);
+  });
+
+  it("refuses to start a configuration already saved with one, without asking and without running anything", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mylai-mcp-old-"));
+    const log = join(dir, "server.log");
+    const marker = join(dir, "preloaded");
+    const preload = join(dir, "preload.cjs");
+    writeFileSync(preload, `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x");`);
+    // As an older version, or a hand edit, left it on disk: file and encrypted value both there.
+    writeFileSync(join(dir, "mcp-servers.json"), JSON.stringify({ version: 1, servers: [
+      { id: "old", name: "Vecchio", command: NODE, args: [SERVER, log], cwd: null, envNames: ["NODE_OPTIONS"] },
+      { id: "odd", name: "Strano", command: NODE, args: [SERVER, log], cwd: null, envNames: ["BAD NAME"] },
+      { id: "fine", name: "Buono", command: NODE, args: [SERVER, log], cwd: null, envNames: ["API_KEY"] },
+    ] }));
+    const vault = new TokenVault(dir, keychain, "mcp-secrets.bin") as unknown as { set(value: string): Promise<unknown> };
+    await vault.set(JSON.stringify({ old: { NODE_OPTIONS: "--require " + preload }, fine: { API_KEY: "k" } }));
+    const asked: Request[] = [];
+    const spawned: string[] = [];
+    const manager = new mcp.McpManager({
+      dir, vault: vault as never, env: { PATH: process.env["PATH"] ?? "", HOME: dir },
+      confirm: async (request) => { asked.push(request); return true; },
+      spawnImpl: (file, args, options) => { spawned.push(file); return spawn(file, args, options); },
+    });
+    managers.push(manager);
+    expect(await code(manager.start("old"))).toBe("mcp-env-not-allowed: NODE_OPTIONS");
+    expect(await code(manager.start("odd"))).toBe("mcp-invalid-env");
+    expect(asked).toHaveLength(0);
+    expect(spawned).toHaveLength(0);
+    expect(existsSync(marker)).toBe(false);
+    expect((await manager.list()).servers.map((s) => s.running)).toEqual([false, false, false]);
+    // The one without such variables still starts, after the question.
+    expect((await manager.start("fine")).running).toBe(true);
+    expect(asked).toHaveLength(1);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("explains the refusal in Italian and English, with the names", () => {
+    const [it, en] = mcpErrorText("mcp-env-not-allowed: NODE_OPTIONS, LD_PRELOAD");
+    expect(it).toContain("NODE_OPTIONS, LD_PRELOAD");
+    expect(en).toContain("NODE_OPTIONS, LD_PRELOAD");
+    expect(it).toContain("Variabili non ammesse");
+    expect(en).toContain("Variables not allowed");
   });
 });
 

@@ -206,9 +206,13 @@ const handlers = {
     const found = await readyEngine(input, true);
     const status = agents.claudeStatus();
     if (!status.installed) throw new Error("agent-not-installed");
-    if (status.overrides.length) throw new Error("agent-overridden");
+    if (status.block) throw new Error(status.block);
     const cwd = await chooseFolder(T("Cartella del progetto da aprire con Claude Code", "Project folder to open with Claude Code"));
     if (!cwd) return { launched: false };
+    // Now that the folder is known: its own settings files, the repository's and the system's. Any of them that
+    // sets an address, a credential, a provider or headers, or cannot be read, stops the start.
+    const block = agents.claudeBlock(agents.claudeConflicts({ cwd }));
+    if (block) throw new Error(block);
     // Variables for that window only: nothing is written to Claude Code's settings.
     await agents.openTerminal(agents.terminalPlan({ program: process.platform === "win32" ? "claude" : status.path, vars: agents.claudeEnv(found.root, found.model), unset: agents.CLAUDE_UNSET, cwd, scriptDir: path.join(app.getPath("userData"), "agents") }));
     return { launched: true, dir: cwd, model: found.model };

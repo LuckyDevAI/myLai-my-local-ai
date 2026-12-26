@@ -39,13 +39,22 @@ the models that suit your machine, runs them locally and lets you fine-tune your
   Claude Code's settings. *Cline*: its provider file is changed only after a confirmation that
   shows the file and the change; a copy of the original is kept and can be restored. When a
   connection cannot work (engine stopped, program missing, Claude Code settings that would
-  override it) the page says so instead of showing it as ready.
+  override it) the page says so instead of showing it as ready. After you choose the folder and
+  before the terminal opens, myLai reads (never writes) every settings source Claude Code uses
+  there: your `~/.claude/settings.json`, the folder's `.claude/settings.json` and
+  `.claude/settings.local.json` (also at the root of the git repository), and the managed
+  settings of the system. If one of them sets an address, a key, a provider, headers or a
+  credential helper, or cannot be read, Claude Code is not started and the message names the
+  file and the entry. Settings an organization delivers from its claude.ai console are not
+  visible to myLai.
 - **MCP tools in Chat** (same release). You add your own MCP servers; none is shipped. A server
   program starts only after a confirmation shown by the desktop app itself, with the program
   and its arguments, and is run directly, never through a shell. Every tool call is asked every
   time with its parameters in full; a tool result or an attached document cannot authorise a
   call. Secrets are encrypted with the system keychain and the programs are stopped when myLai
-  quits. Only local (stdio) servers; calls whose parameters are too long to show in full are
+  quits. Variables that change what is really executed (`PATH`, `NODE_OPTIONS`, `LD_*`,
+  `DYLD_*`, `PYTHONPATH`, `npm_config_*` and the like) are refused, because the confirmation
+  shows only the names of variables, not their values. Only local (stdio) servers; calls whose parameters are too long to show in full are
   refused.
 - **Local voice dictation (Chat only).** Click the microphone, prepare the speech model once,
   then start recording. Stop to transcribe; review the text before sending. Setup downloads
@@ -151,13 +160,23 @@ modelli adatti alla tua macchina, li esegue in locale e ti permette di addestrar
   viene modificato solo dopo una conferma che mostra file e modifica; resta una copia
   dell'originale, ripristinabile. Se un collegamento non può funzionare (motore fermo,
   programma mancante, impostazioni di Claude Code che lo scavalcherebbero) la pagina lo dice
-  invece di mostrarlo pronto.
+  invece di mostrarlo pronto. Dopo la scelta della cartella e prima di aprire il terminale,
+  myLai legge (senza mai scrivere) tutte le impostazioni che Claude Code usa lì: il tuo
+  `~/.claude/settings.json`, i file `.claude/settings.json` e `.claude/settings.local.json`
+  della cartella (anche alla radice del repository git) e le impostazioni gestite dal sistema.
+  Se una di queste imposta indirizzo, chiavi, provider, header o un programma che fornisce le
+  credenziali, oppure non si può leggere, Claude Code non viene avviato e il messaggio indica
+  il file e la voce. Le impostazioni che un'organizzazione distribuisce dalla console di
+  claude.ai non sono visibili a myLai.
 - **Strumenti MCP nella Chat** (stessa versione). Aggiungi tu i server MCP: nessuno è
   preinstallato. Il programma di un server parte solo dopo una conferma mostrata dall'app
   desktop, con programma e argomenti, ed è eseguito direttamente, mai tramite shell. Ogni
   chiamata a uno strumento viene chiesta ogni volta con tutti i parametri; il risultato di uno
   strumento o un documento allegato non possono autorizzare una chiamata. I segreti sono
-  cifrati con il portachiavi di sistema e i programmi vengono chiusi all'uscita da myLai. Solo
+  cifrati con il portachiavi di sistema e i programmi vengono chiusi all'uscita da myLai. Le
+  variabili che cambiano ciò che viene davvero eseguito (`PATH`, `NODE_OPTIONS`, `LD_*`,
+  `DYLD_*`, `PYTHONPATH`, `npm_config_*` e simili) vengono rifiutate, perché la conferma
+  mostra solo i nomi delle variabili, non i valori. Solo
   server locali (stdio); le chiamate con parametri troppo lunghi per essere mostrati per
   intero vengono rifiutate.
 - **Dettatura locale (solo Chat).** Premi il microfono, prepara una volta il modello vocale,

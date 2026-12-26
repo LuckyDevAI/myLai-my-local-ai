@@ -2,9 +2,12 @@
 //  - Claude Code: nothing is written. The variables exist only in the terminal window myLai opens.
 //  - Cline: its provider file is changed only after the user saw the change and agreed; the file as
 //    it was is kept beside it and can be put back.
-// Formats checked against Claude Code 2.1.358 (code.claude.com/docs/en/llm-gateway-connect, env-vars)
+//    Before the window opens, every settings source Claude Code reads for that folder is checked (read only):
+//    any of them that sets an address, a credential, a provider, headers or a credential helper stops the start.
+// Formats checked against Claude Code 2.1.358 (code.claude.com/docs/en/llm-gateway-connect, env-vars, settings,
+// managed-settings, settings-reference; read again on 2026-12-26)
 // and Cline CLI 3.0.77 (docs.cline.bot/cli/configuration and the file `cline auth` writes).
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -72,24 +75,173 @@ function claudeEnv(root, model) {
     API_FORCE_IDLE_TIMEOUT: "0",
   };
 }
-/** Left out of the window's environment so no real Anthropic key travels with the session. */
-const CLAUDE_UNSET = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
-/** Claude Code's own settings file wins over the environment (documented): these keys there would undo the connection. */
-const CLAUDE_OVERRIDING = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
+/** Left out of the window's environment so no real key, header or other provider travels with the session. */
+const CLAUDE_UNSET = ["ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"];
 
-function claudeStatus({ env = process.env, platform = process.platform, home = os.homedir() } = {}) {
-  const file = resolveCommand("claude", { env, platform });
-  let overrides = [];
+// A settings file's `env` block wins over the environment of the window (documented), and so do the keys below.
+// Names from the current env-vars and settings-reference pages ("Authentication and providers").
+const CLAUDE_ENV_NAMES = new Set([
+  "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL",
+  "ANTHROPIC_PROFILE", "ANTHROPIC_CONFIG_DIR", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_WORKSPACE_ID",
+  "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "CLAUDE_GATEWAY_KEY_EXCHANGES", "CLAUDE_CODE_GATEWAY_HINT_HEADERS",
+]);
+const CLAUDE_ENV_PATTERNS = [
+  /^ANTHROPIC_(?:[A-Z0-9_]+_)?(?:BASE_URL|API_KEY|AUTH_TOKEN|CUSTOM_HEADERS)$/,
+  /^ANTHROPIC_(?:AWS|BEDROCK|VERTEX|FOUNDRY|GOOGLE_CLOUD)_/,
+  /^CLAUDE_CODE_USE_(?:BEDROCK|VERTEX|FOUNDRY|MANTLE|ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD)$/,
+  /^CLAUDE_CODE_SKIP_[A-Z0-9_]*AUTH$/,
+  /^(?:HTTPS?|ALL)_PROXY$/,
+];
+const CLAUDE_KEYS = ["apiKeyHelper", "customHeadersHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "forceLoginMethod", "forceLoginOrgUUID", "forceLoginGatewayUrl", "inferenceIdpOidc", "allowedProviders", "enforceAnthropicSignIn", "policyHelper"];
+const blocksClaude = (name) => {
+  const upper = String(name).toUpperCase();
+  return CLAUDE_ENV_NAMES.has(upper) || CLAUDE_ENV_PATTERNS.some((pattern) => pattern.test(upper));
+};
+const plain = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+/** The entries of one settings document that would take the session away from the local engine. Null: not a settings document. */
+function claudeEntries(data) {
+  if (!plain(data)) return null;
+  const block = data.env === undefined || data.env === null ? {} : data.env;
+  if (!plain(block)) return null;
+  const found = Object.keys(block).filter((name) => block[name] !== null && block[name] !== undefined && blocksClaude(name)).map((name) => "env." + name);
+  for (const key of CLAUDE_KEYS) if (data[key] !== null && data[key] !== undefined) found.push(key);
+  return found;
+}
+
+/** One file: null when it does not exist, otherwise what stops the start (possibly nothing). Never written. */
+function readClaudeFile(file) {
+  let text;
   try {
-    // Read only. myLai never writes this file.
-    const settings = JSON.parse(fs.readFileSync(path.join(env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"), "settings.json"), "utf8"));
-    const block = settings && typeof settings.env === "object" && settings.env ? settings.env : {};
-    overrides = CLAUDE_OVERRIDING.filter((name) => block[name] !== undefined);
-    if (settings && settings.apiKeyHelper) overrides.push("apiKeyHelper");
-  } catch {
-    overrides = [];
+    text = fs.readFileSync(file, "utf8");
+  } catch (error) {
+    if (error && (error.code === "ENOENT" || error.code === "ENOTDIR")) return null;
+    return { source: file, problem: "unreadable", entries: [] };
   }
-  return { installed: Boolean(file), path: file, overrides };
+  let entries = null;
+  try {
+    entries = claudeEntries(JSON.parse(text.replace(/^\uFEFF/, "")));
+  } catch {
+    entries = null;
+  }
+  return entries ? { source: file, problem: null, entries } : { source: file, problem: "invalid", entries: [] };
+}
+
+/** The folder itself, the root of its git repository and, for a worktree, the main checkout: Claude Code keeps the local file there. */
+function projectRoots(cwd) {
+  const roots = [path.resolve(cwd)];
+  const add = (dir) => {
+    if (dir && !roots.includes(dir)) roots.push(dir);
+  };
+  let dir = roots[0];
+  for (let depth = 0; depth < 64; depth++) {
+    const git = path.join(dir, ".git");
+    let stat = null;
+    try {
+      stat = fs.statSync(git);
+    } catch {
+      stat = null;
+    }
+    if (stat) {
+      add(dir);
+      if (stat.isFile()) {
+        try {
+          const match = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(git, "utf8"));
+          const parts = match ? path.resolve(dir, match[1].trim()).split(path.sep) : [];
+          const at = parts.lastIndexOf(".git");
+          if (at > 0) add(parts.slice(0, at).join(path.sep) || path.sep);
+        } catch {
+          /* not a worktree pointer */
+        }
+      }
+      break;
+    }
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return roots;
+}
+
+/** Where the system keeps managed settings (documented under "Where each mechanism stores the policy"). */
+function claudeSystem({ platform = process.platform, env = process.env, user = "" } = {}) {
+  if (platform === "darwin") {
+    const prefs = "/Library/Managed Preferences";
+    return { dir: "/Library/Application Support/ClaudeCode", plists: [path.join(prefs, "com.anthropic.claudecode.plist"), ...(user ? [path.join(prefs, user, "com.anthropic.claudecode.plist")] : [])], registry: [] };
+  }
+  if (platform === "win32") {
+    return { dir: path.win32.join(env.ProgramFiles || "C:\\Program Files", "ClaudeCode"), plists: [], registry: ["HKLM\\SOFTWARE\\Policies\\ClaudeCode", "HKCU\\SOFTWARE\\Policies\\ClaudeCode"], reg: path.win32.join(env.SystemRoot || env.SYSTEMROOT || "C:\\Windows", "System32", "reg.exe") };
+  }
+  return { dir: "/etc/claude-code", plists: [], registry: [] };
+}
+const runTool = (file, args) => {
+  const done = spawnSync(file, args, { shell: false, encoding: "utf8", timeout: 8000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
+  return { failed: Boolean(done.error), status: done.status, stdout: String(done.stdout || "") };
+};
+const parsed = (source, text) => {
+  let entries = null;
+  try {
+    entries = claudeEntries(JSON.parse(text));
+  } catch {
+    entries = null;
+  }
+  return entries ? { source, problem: null, entries } : { source, problem: "invalid", entries: [] };
+};
+
+/**
+ * Everything Claude Code would read when started in `cwd` (or, without `cwd`, everywhere): the user's file,
+ * the project's two files, the system's managed files and, on macOS and Windows, the managed preferences.
+ * Returns only the sources that stop the start: `{ source, problem: null | "unreadable" | "invalid", entries }`.
+ */
+function claudeConflicts({ cwd = null, env = process.env, platform = process.platform, home = os.homedir(), system, run = runTool } = {}) {
+  const sys = system || claudeSystem({ platform, env, user: (() => { try { return os.userInfo().username; } catch { return ""; } })() });
+  const files = [path.join(env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"), "settings.json")];
+  if (cwd) for (const root of projectRoots(cwd)) files.push(path.join(root, ".claude", "settings.json"), path.join(root, ".claude", "settings.local.json"));
+  files.push(path.join(sys.dir, "managed-settings.json"));
+  const found = [];
+  const dropIn = path.join(sys.dir, "managed-settings.d");
+  try {
+    for (const name of fs.readdirSync(dropIn).sort()) if (!name.startsWith(".") && name.endsWith(".json")) files.push(path.join(dropIn, name));
+  } catch (error) {
+    if (!error || (error.code !== "ENOENT" && error.code !== "ENOTDIR")) found.push({ source: dropIn, problem: "unreadable", entries: [] });
+  }
+  for (const file of [...new Set(files)]) {
+    const result = readClaudeFile(file);
+    if (result && (result.problem || result.entries.length)) found.push(result);
+  }
+  for (const plist of sys.plists || []) {
+    if (!fs.existsSync(plist)) continue;
+    const out = run("/usr/bin/plutil", ["-convert", "json", "-o", "-", plist]);
+    const result = out.failed || out.status !== 0 ? { source: plist, problem: "unreadable", entries: [] } : parsed(plist, out.stdout);
+    if (result.problem || result.entries.length) found.push(result);
+  }
+  for (const key of sys.registry || []) {
+    const source = key + " (Settings)";
+    const out = run(sys.reg, ["query", key, "/v", "Settings"]);
+    if (out.failed) {
+      found.push({ source, problem: "unreadable", entries: [] });
+      continue;
+    }
+    if (out.status !== 0) continue; // the value is not there
+    const match = /^\s*Settings\s+REG_(?:EXPAND_)?SZ\s+(.*)$/m.exec(out.stdout);
+    const result = match ? parsed(source, match[1].trim()) : { source, problem: "invalid", entries: [] };
+    if (result.problem || result.entries.length) found.push(result);
+  }
+  return found;
+}
+
+/** The reason not to start, as an error code the interface explains, or null. Names the file and the entry. */
+function claudeBlock(conflicts) {
+  const broken = conflicts.filter((item) => item.problem);
+  if (broken.length) return "agent-settings-unreadable: " + broken.map((item) => item.source).join("; ");
+  const setting = conflicts.filter((item) => item.entries.length);
+  return setting.length ? "agent-overridden: " + setting.map((item) => `${item.source} (${item.entries.join(", ")})`).join("; ") : null;
+}
+
+/** Without a folder: is Claude Code there, and do the user's or the system's settings already stop a connection? */
+function claudeStatus({ env = process.env, platform = process.platform, home = os.homedir(), system, run } = {}) {
+  const file = resolveCommand("claude", { env, platform });
+  return { installed: Boolean(file), path: file, block: claudeBlock(claudeConflicts({ env, platform, home, system, run })) };
 }
 
 // ---------------------------------------------------------------- Cline
@@ -244,4 +396,4 @@ function openTerminal(plan, spawnImpl = spawn) {
   });
 }
 
-module.exports = { LOCAL_KEY, localBase, probeEngine, claudeEnv, claudeStatus, CLAUDE_UNSET, clineFile, clineCommand, clineStatus, clinePlan, clineApply, clineRestore, clineRestoreInfo, findTerminal, terminalPlan, openTerminal };
+module.exports = { LOCAL_KEY, localBase, probeEngine, claudeEnv, claudeStatus, claudeConflicts, claudeBlock, claudeSystem, CLAUDE_UNSET, clineFile, clineCommand, clineStatus, clinePlan, clineApply, clineRestore, clineRestoreInfo, findTerminal, terminalPlan, openTerminal };

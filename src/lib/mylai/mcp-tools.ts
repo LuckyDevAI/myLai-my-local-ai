@@ -81,6 +81,10 @@ export function mcpErrorText(code: string): [string, string] {
     case "mcp-invalid-args": return ["Argomenti non validi: al massimo 64, uno per riga.", "Invalid arguments: at most 64, one per line."];
     case "mcp-invalid-cwd": return ["La cartella di lavoro deve essere un percorso completo esistente.", "The working folder must be a full, existing path."];
     case "mcp-invalid-env": return ["Variabili non valide: i nomi usano lettere, cifre e _ e non si ripetono.", "Invalid variables: names use letters, digits and _ and are not repeated."];
+    case "mcp-env-not-allowed": return [
+      "Variabili non ammesse" + (tail ? ": " + tail : "") + ". Cambiano quale programma, libreria o script viene davvero eseguito, e la conferma mostra solo i nomi, non i valori: il server non viene salvato né avviato. Toglile dalla configurazione.",
+      "Variables not allowed" + (tail ? ": " + tail : "") + ". They change which program, library or script really runs, and the confirmation shows names only, not values: the server is neither saved nor started. Remove them from the configuration.",
+    ];
     case "mcp-too-many": return ["Hai raggiunto il numero massimo di server (20).", "You reached the maximum number of servers (20)."];
     case "mcp-error": return ["Il server MCP ha risposto con un errore" + (tail ? ": " + tail : "."), "The MCP server answered with an error" + (tail ? ": " + tail : ".")];
     default: return ["Operazione non riuscita: " + code, "The operation failed: " + code];
