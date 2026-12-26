@@ -147,8 +147,11 @@ describe("Chats on disk: the encrypted store of the desktop app", () => {
       expect(readdirSync(dir)).toEqual([]);
     }
     // "basic_text" is a Linux matter only: elsewhere the name is not consulted.
-    // (The other system is the one running the test when that is Windows, where a folder cannot be synced.)
-    expect(await new ChatVault({ dir: tempDir(), safeStorage: keychain(0x5a, "basic_text"), platform: process.platform === "win32" ? "win32" : "darwin" }).status()).toMatchObject({ mode: "encrypted" });
+    // (Asked without writing a key, so the answer does not depend on the system running the test.)
+    for (const platform of ["darwin", "win32"]) {
+      expect(await new ChatVault({ dir: tempDir(), safeStorage: keychain(0x5a, "basic_text"), platform }).protection()).toEqual({ ok: true, reason: null });
+    }
+    if (process.platform !== "win32") expect(await new ChatVault({ dir: tempDir(), safeStorage: keychain(0x5a, "basic_text"), platform: "darwin" }).status()).toMatchObject({ mode: "encrypted" });
   });
 
   it("a key that cannot be read locks the chats: nothing is overwritten, and a new key is used only on request", async () => {
@@ -252,24 +255,30 @@ describe("Chats saved in clear text by an earlier version", () => {
     expect(second.list.map((c) => c.id).sort()).toEqual(["a", "b"]);
   });
 
-  it("an fsync error leaves every clear-text copy in place, even after the encrypted file was renamed", async () => {
+  // Which sync fails, under which system's rules. The folder sync is skipped by design on Windows, so there the
+  // one that must block is the temporary file's; on the other systems both must.
+  it.each([
+    ["the folder", "linux", 0],
+    ["the temporary file", "linux", 2],
+    ["the temporary file", "win32", 2],
+  ] as const)("an fsync error on %s (%s rules) leaves every clear-text copy in place", async (what, platform, movedLater) => {
     const dir = tempDir();
     const purged = { count: 0 };
-    // The rule of the systems where a folder can be synced; on Windows that step is skipped by design (see the next test).
-    const bridge = chatsBridge(new ChatVault({ dir, safeStorage: keychain(), platform: "linux" }), purged);
+    const bridge = chatsBridge(new ChatVault({ dir, safeStorage: keychain(), platform }), purged);
     await seedPlain([conv("a"), conv("b")]);
     const fds = new Map<number, string>();
     const original = { open: fs.openSync, fsync: fs.fsyncSync };
     vi.spyOn(fs, "openSync").mockImplementation((file, flags, mode) => {
       const requested = String(file);
-      // Windows cannot open a directory: use a real file as the descriptor, keeping the requested name in the trace.
+      // Windows cannot sync a directory: use a real file as the descriptor, keeping the requested name in the trace.
       const actual = process.platform === "win32" && (requested === dir || requested === join(dir, "chats")) ? join(dir, "chat-key.bin") : file;
       const fd = original.open(actual, flags, mode);
       fds.set(fd, requested);
       return fd;
     });
     vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
-      if (fds.get(fd) === join(dir, "chats")) throw new Error("power loss: folder sync failed");
+      const name = fds.get(fd) ?? "";
+      if (what === "the folder" ? name === join(dir, "chats") : name.startsWith(join(dir, "chats")) && name.endsWith(".tmp")) throw new Error("power loss: sync failed");
       original.fsync(fd);
     });
     try {
@@ -281,11 +290,12 @@ describe("Chats saved in clear text by an earlier version", () => {
     } finally {
       vi.restoreAllMocks();
     }
-    // Once the disk works again, the already-renamed copies are checked and the move can finish.
+    // Once the disk works again the move finishes: copies already renamed are checked, the others are written.
     const second = await conversationStorage(bridge).load();
-    expect(second.state).toMatchObject({ plain: 0, migrated: 0 });
+    expect(second.state).toMatchObject({ plain: 0, migrated: movedLater });
     expect(await plainLeft()).toBeNull();
     expect(purged.count).toBe(1);
+    expect(second.list.map((c) => c.id).sort()).toEqual(["a", "b"]);
   });
 
   it("on Windows a folder that cannot be synced is tolerated, but a file that cannot be synced still fails the write", async () => {

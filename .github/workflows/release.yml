@@ -26,11 +26,8 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    # bash on every system: it stops a step at the first failing command. The default Windows shell
-    # reports only the last command, so failed tests used to pass unnoticed there.
-    defaults:
-      run:
-        shell: bash
+    # One command per step: the default Windows shell reports only the last command of a step,
+    # so a step with several commands would hide a failure (failed tests used to pass unnoticed there).
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -40,18 +37,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install the interface dependencies
+        run: bun install --frozen-lockfile
+      - name: Test the interface
+        run: bunx vitest run
       - name: Build the interface
-        run: |
-          bun install --frozen-lockfile
-          bunx vitest run
-          bun run build
+        run: bun run build
       - name: Test the training service
         run: python trainer/tests/test_server.py
+      - name: Install the desktop app dependencies
+        working-directory: electron
+        run: npm install
       - name: Build the desktop app
         working-directory: electron
-        run: |
-          npm install
-          npm run dist
+        run: npm run dist
         env:
           # Code signing: unsigned until these repository secrets exist (see docs/SIGNING.md).
           CSC_LINK: ${{ matrix.os == 'windows-latest' && secrets.WIN_CSC_LINK || matrix.os == 'macos-latest' && secrets.MAC_CSC_LINK || '' }}
