@@ -11,10 +11,11 @@ import { desktop, errorCode, type AppInfo, type DesktopSettings, type EngineStat
 import { clamp, fmtInt } from "@/lib/mylai/format";
 import { summarize, type HardwareReport, type HardwareSummary } from "@/lib/mylai/hardware";
 import { newId } from "@/lib/mylai/ids";
-import { buildPrompt, newNonce, nothingLeft, type ChatBubble, type ChatDoc } from "@/lib/mylai/chat-context";
+import { buildPrompt, estimateTokens, newNonce, nothingLeft, type ChatBubble, type ChatDoc } from "@/lib/mylai/chat-context";
 import { titleFrom } from "@/lib/mylai/conversations";
 import { useConversations } from "./use-conversations";
-import { listModels, streamChat } from "@/lib/mylai/live";
+import { listModels, streamChat, type ChatMessage } from "@/lib/mylai/live";
+import { MAX_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, RESULT_CHARS, parseToolArguments, toolCatalog, toolResultMessage, type McpServerView, type ToolStep } from "@/lib/mylai/mcp-tools";
 import { SimEngine, type EngineSnapshot, type LogEvent } from "@/lib/mylai/sim-engine";
 import { SimTrainer, type TrainSnapshot } from "@/lib/mylai/sim-trainer";
 import { TrainerError, getJob, startJob, stopJob } from "@/lib/mylai/trainer-client";
@@ -294,6 +295,39 @@ function useStore() {
     return () => clearInterval(id);
   }, [running, cfg.mode, pushEvents]);
 
+  // MCP servers the user added (desktop only). Their tools are offered to the model in the chat.
+  const [mcpServers, setMcpServers] = useState<McpServerView[]>([]);
+  const [mcpEncryption, setMcpEncryption] = useState(true);
+  const mcpRef = useRef<McpServerView[]>([]);
+  mcpRef.current = mcpServers;
+  const refreshMcp = useCallback(async () => {
+    if (!bridge?.mcp) return;
+    try {
+      const state = await bridge.mcp.list();
+      setMcpServers(state.servers);
+      setMcpEncryption(state.encryption);
+    } catch {
+      /* the page shows the last known list */
+    }
+  }, [bridge]);
+  useEffect(() => {
+    if (!bridge?.mcp) return;
+    void refreshMcp();
+    return bridge.onEvent((event) => {
+      if (event.scope === "mcp") void refreshMcp();
+    });
+  }, [bridge, refreshMcp]);
+  // The confirmations the desktop app shows follow the language of the interface.
+  useEffect(() => {
+    void bridge?.app.setLanguage?.(lang);
+  }, [bridge, lang]);
+  /** Tools the model can ask for: only with a real engine, only from servers that are running. */
+  const chatTools = useMemo(() => toolCatalog(bridge?.mcp && cfg.mode === "live" ? mcpServers : []), [bridge, cfg.mode, mcpServers]);
+  const chatToolsRef = useRef(chatTools);
+  chatToolsRef.current = chatTools;
+  /** The context left for the conversation once the tool descriptions are counted. */
+  const chatCtx = Math.max(256, cfg.ctx - (chatTools.specs.length ? estimateTokens(JSON.stringify(chatTools.specs)) : 0));
+
   // Conversations are saved on this computer only. `activeId` null = a new chat not started yet.
   const chats = useConversations();
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -317,10 +351,12 @@ function useStore() {
     chatTimer.current = null;
     abortRef.current?.abort();
     abortRef.current = null;
+    // A tool confirmation still open is closed and counts as refused.
+    void bridge?.mcp?.cancelPending();
     setBusy(false);
     setBusyConvId(null);
     chats.flush();
-  }, [chats.flush]);
+  }, [chats.flush, bridge]);
 
   const engineStopped = useRef(() => {});
   engineStopped.current = () => {
@@ -407,7 +443,8 @@ function useStore() {
     const question: ChatBubble = { id: newId(), role: "user", content: prompt, ...(docs.length ? { docs } : {}) };
     const history = [...(current?.messages ?? []), question];
     // What the model receives this turn, and what does not fit: shown under the message, never cut silently.
-    const plan = buildPrompt({ history, contextTokens: cfg.ctx, replyTokens: cfg.maxTok, nonce: newNonce() });
+    const catalog = chatToolsRef.current;
+    const plan = buildPrompt({ history, contextTokens: chatCtx, replyTokens: cfg.maxTok, nonce: newNonce(), tools: catalog.specs.length > 0 });
     if (!nothingLeft(plan.left)) question.left = plan.left;
     const answerId = newId();
     const answer: ChatBubble = { id: answerId, role: "assistant", content: "" };
@@ -462,17 +499,63 @@ function useStore() {
       setLiveStats({ tps, ttft: first ? first - t0 : 0, tokens: previousTokens + chars / 3.5 });
       setHist((h) => [...h, tps].slice(-160));
     };
+    // One MCP tool request: shown in the conversation, run only if the user agrees in the desktop app's own window.
+    const toolNonce = newNonce();
+    const runTool = async (name: string, rawArgs: string): Promise<string> => {
+      const route = catalog.byName.get(name);
+      const stepId = newId();
+      const step: ToolStep = { id: stepId, server: route?.server ?? "?", tool: route?.tool ?? name, args: rawArgs, status: "waiting" };
+      patch((m) => ({ ...m, tools: [...(m.tools ?? []), step] }), true);
+      const setStep = (change: Partial<ToolStep>) => patch((m) => ({ ...m, tools: (m.tools ?? []).map((t) => (t.id === stepId ? { ...t, ...change } : t)) }), true);
+      const parsed = parseToolArguments(rawArgs);
+      if (!route || !parsed.ok || !bridge?.mcp) {
+        setStep({ status: "invalid" });
+        return toolResultMessage(route ? "Error: the arguments are not a JSON object. Nothing was run." : "Error: there is no tool with this name. Nothing was run.", toolNonce);
+      }
+      try {
+        const result = await bridge.mcp.call({ id: route.serverId, tool: route.tool, args: parsed.value });
+        const shown = result.text.slice(0, RESULT_CHARS);
+        const cut = result.total > shown.length ? { shown: shown.length, total: result.total } : undefined;
+        setStep({ status: result.ok ? "done" : "failed", result: shown, ...(cut ? { cut } : {}) });
+        return toolResultMessage(shown, toolNonce, cut);
+      } catch (error) {
+        const code = errorCode(error);
+        const denied = code === "mcp-denied";
+        setStep({ status: denied ? "denied" : "failed", error: code });
+        return toolResultMessage(denied ? "The user did not allow this tool call. Nothing was run. Do not ask again unless the user requests it." : "Error: the tool call failed (" + code + ").", toolNonce);
+      }
+    };
     void (async () => {
     try {
-      await streamChat({ base: cfg.liveBase, model: apiModel, messages: plan.messages, temperature: cfg.temp, maxTokens: cfg.maxTok, signal: controller.signal, onToken: (d) => {
-        if (!first) first = performance.now();
-        chars += d.length;
-        append(d);
-        if (performance.now() - lastSample >= 250) {
-          report();
-          lastSample = performance.now();
+      const messages: ChatMessage[] = [...plan.messages];
+      for (let round = 0; ; round++) {
+        let roundText = "";
+        const out = await streamChat({ base: cfg.liveBase, model: apiModel, messages, temperature: cfg.temp, maxTokens: cfg.maxTok, signal: controller.signal, ...(catalog.specs.length ? { tools: catalog.specs } : {}), onToken: (d) => {
+          if (!first) first = performance.now();
+          chars += d.length;
+          roundText += d;
+          append(d);
+          if (performance.now() - lastSample >= 250) {
+            report();
+            lastSample = performance.now();
+          }
+        } });
+        // A tool request is followed only when tools were offered in this very request.
+        if (!out.toolCalls.length || !catalog.specs.length || controller.signal.aborted) break;
+        if (round >= MAX_TOOL_ROUNDS) {
+          append((roundText ? "\n\n" : "") + T(`Mi fermo qui: il modello ha chiesto strumenti per ${MAX_TOOL_ROUNDS} volte di seguito.`, `Stopping here: the model asked for tools ${MAX_TOOL_ROUNDS} times in a row.`));
+          break;
         }
-      } });
+        const calls = out.toolCalls.slice(0, MAX_CALLS_PER_ROUND);
+        messages.push({ role: "assistant", content: roundText, tool_calls: calls });
+        for (const call of calls) {
+          // Each request is asked on its own: an earlier answer never covers a later one.
+          const content = controller.signal.aborted ? toolResultMessage("The user stopped the answer. Nothing was run.", toolNonce) : await runTool(call.function.name, call.function.arguments);
+          messages.push({ role: "tool", tool_call_id: call.id, content });
+        }
+        if (controller.signal.aborted) break;
+        if (roundText) append("\n\n");
+      }
       const dur = (performance.now() - t0) / 1000;
       const tps = chars / 3.5 / Math.max(0.1, dur - (first ? first - t0 : 0) / 1000);
       report();
@@ -489,7 +572,7 @@ function useStore() {
     setBusy(false);
     })();
     return true;
-  }, [busy, running, cfg, simModel, apiModel, lang, pushLog, chats.ref, chats.add, chats.update]);
+  }, [busy, running, cfg, chatCtx, bridge, simModel, apiModel, lang, pushLog, chats.ref, chats.add, chats.update]);
   /** A new, empty chat on screen. A reply still being written continues in its own conversation. */
   const newChat = useCallback(() => setActiveId(null), []);
   const openChat = useCallback((id: string) => setActiveId(id), []);
@@ -660,6 +743,7 @@ function useStore() {
     appInfo, dsettings, setDsettings, python, engine, setEngine, hw, hwSummary, setup, runSetup, installPython, measure, measuring, installed, modelDl, downloadModel, cancelDownload,
     tokenSet, tokenStatus, saveToken, clearToken, keySet, keyStatus, saveKey, clearKey, updates, setUpdates, maximized, setAppInfo,
     running, starting, snap, hist, engRef, simModel, managed, apiModel, liveStats, startEngine, stopEngine,
+    mcpServers, mcpEncryption, refreshMcp, chatTools, chatCtx,
     msgs, busy, sendChat, stopChat, newChat, conversations: chats.convs, chatsReady: chats.ready, chatsSaved: chats.saved, activeId, busyConvId, openChat, renameChat, deleteChat, deleteAllChats,
     ds, setDs, dsErr, loadDataset,
     training, stopping, tSnap, tHist, tState, runMode, tm, startTrain, stopTrain, pickTrainModel,

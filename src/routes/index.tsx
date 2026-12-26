@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Toaster } from "@/components/ui/sonner";
 import { Shell, VIEWS, type View } from "@/components/mylai/Shell";
 import { AppProvider } from "@/components/mylai/store";
+import { AgentsView } from "@/components/mylai/views/AgentsView";
 import { ChatView } from "@/components/mylai/views/ChatView";
 import { HistoryView, LogsView } from "@/components/mylai/views/HistoryView";
 import { HubView } from "@/components/mylai/views/HubView";
@@ -55,6 +56,7 @@ function Index() {
           {view === "hub" ? <HubView /> : null}
           {view === "inference" ? <InferenceView /> : null}
           {view === "train" ? <TrainView /> : null}
+          {view === "agents" ? <AgentsView /> : null}
           {view === "history" ? <HistoryView /> : null}
           {view === "statistics" ? <StatisticsView /> : null}
           {view === "logs" ? <LogsView /> : null}

@@ -4,6 +4,7 @@
   "nav.hub": "模型中心",
   "nav.inference": "推理",
   "nav.train": "训练",
+  "nav.agents": "智能体",
   "nav.history": "历史记录",
   "nav.statistics": "统计",
   "nav.logs": "日志",

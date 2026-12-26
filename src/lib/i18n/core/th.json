@@ -4,6 +4,7 @@
   "nav.hub": "ศูนย์รวมโมเดล",
   "nav.inference": "การอนุมาน",
   "nav.train": "ฝึก",
+  "nav.agents": "เอเจนต์",
   "nav.history": "ประวัติ",
   "nav.statistics": "สถิติ",
   "nav.logs": "บันทึก",

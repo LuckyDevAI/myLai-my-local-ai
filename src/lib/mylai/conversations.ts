@@ -18,10 +18,12 @@ export const sortConversations = (list: Conversation[]) => [...list].sort((a, b)
 export const exportFileName = (title: string) => (title.replace(/[^\p{L}\p{N} _-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "chat") + ".md";
 
 /** The conversation as a Markdown file. Attached files are listed by name: their text is not copied. */
-export function conversationToMarkdown(conv: Conversation, labels: { you: string; assistant: string; attachments: string; simulated: string; untitled: string; exported: string }, lang = "it"): string {
+export function conversationToMarkdown(conv: Conversation, labels: { you: string; assistant: string; attachments: string; simulated: string; untitled: string; exported: string; tools?: string }, lang = "it"): string {
   const out = [`# ${conv.title || labels.untitled}`, "", `_${labels.exported}: ${new Date(conv.updatedAt).toLocaleString(lang)}_`, ""];
   for (const m of conv.messages) {
     out.push(`## ${m.role === "user" ? labels.you : labels.assistant}${m.stats?.sim ? ` (${labels.simulated})` : ""}`, "");
+    // Tool requests are listed by name and outcome: their arguments and results are not copied.
+    if (m.tools?.length) out.push(`${labels.tools ?? "Tools"}: ${m.tools.map((t) => "`" + `${t.server} · ${t.tool} (${t.status})`.replace(/`/g, "'") + "`").join(", ")}`, "");
     if (m.content.trim()) out.push(m.content.trim(), "");
     if (m.docs?.length) out.push(`${labels.attachments}: ${m.docs.map((d) => "`" + d.name.replace(/`/g, "'") + "`").join(", ")}`, "");
   }

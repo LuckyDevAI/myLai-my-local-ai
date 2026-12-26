@@ -4,6 +4,7 @@
   "nav.hub": "Κέντρο μοντέλων",
   "nav.inference": "Συμπερασμός",
   "nav.train": "Εκπαίδευση",
+  "nav.agents": "Πράκτορες",
   "nav.history": "Ιστορικό",
   "nav.statistics": "Στατιστικά",
   "nav.logs": "Αρχεία καταγραφής",

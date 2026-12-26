@@ -14,6 +14,8 @@ const { Settings, TokenVault } = require("./lib/store.cjs");
 const { trainerRequest } = require("./lib/trainer.cjs");
 const { AppUpdates } = require("./lib/updates.cjs");
 const { LocalVoice } = require("./lib/voice.cjs");
+const agents = require("./lib/agents.cjs");
+const { McpManager } = require("./lib/mcp.cjs");
 
 // ---------------------------------------------------------------- the interface, served locally
 const PORT = 20000 + ([...app.getName()].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 0) % 12000);
@@ -81,7 +83,10 @@ const server = http.createServer(async (req, res) => {
 
 // ---------------------------------------------------------------- state
 let win = null;
-let settings, vault, keyVault, runtime, updates, voice;
+let settings, vault, keyVault, runtime, updates, voice, mcp;
+// Language of the confirmations myLai itself shows: Italian when the interface is in Italian, English otherwise.
+let uiLang = "en";
+const T = (it, en) => (uiLang === "it" ? it : en);
 const dirs = () => {
   const data = app.getPath("userData");
   return {
@@ -104,6 +109,54 @@ const requirePython = async () => {
 };
 const requireEngine = () => {
   if (!engine.status(dirs().engine).installed) throw new Error("engine-missing");
+};
+
+
+// ---------------------------------------------------------------- confirmations (never answered by the interface)
+const ask = async ({ message, detail, yes, no, signal }) => {
+  if (!win || win.isDestroyed()) return false;
+  const { response } = await dialog.showMessageBox(win, { type: "warning", title: "myLai", message, detail, buttons: [no, yes], defaultId: 0, cancelId: 0, noLink: true, normalizeAccessKeys: false, ...(signal ? { signal } : {}) });
+  return response === 1;
+};
+const list = (items) => (items.length ? items.map((item, i) => `${i + 1}. ${item}`).join("\n") : T("(nessuno)", "(none)"));
+
+/** The only way an MCP process starts or an MCP tool runs. */
+function confirmMcp(request, signal) {
+  if (request.kind === "start")
+    return ask({
+      signal,
+      message: T(`Avviare il programma del server MCP «${request.name}»?`, `Start the program of the MCP server "${request.name}"?`),
+      detail: [
+        T("Programma:", "Program:") + "\n" + request.file,
+        T("Argomenti:", "Arguments:") + "\n" + list(request.args),
+        T("Cartella di lavoro:", "Working folder:") + " " + (request.cwd || T("(predefinita)", "(default)")),
+        T("Variabili d'ambiente (i valori restano nascosti):", "Environment variables (values stay hidden):") + " " + (request.envNames.join(", ") || T("(nessuna)", "(none)")),
+        T("Il programma viene eseguito su questo computer con i tuoi permessi, senza passare da una shell. Avvialo solo se ti fidi di chi lo ha scritto.", "The program runs on this computer with your permissions, without going through a shell. Start it only if you trust who wrote it."),
+      ].join("\n\n"),
+      yes: T("Avvia", "Start"), no: T("Non avviare", "Do not start"),
+    });
+  return ask({
+    signal,
+    message: T(`Il modello chiede di usare lo strumento «${request.tool}» del server «${request.server}».`, `The model asks to use the tool "${request.tool}" of the server "${request.server}".`),
+    detail: [
+      ...(request.description ? [T("Descrizione data dal server:", "Description given by the server:") + "\n" + request.description.slice(0, 400)] : []),
+      T("Parametri:", "Parameters:") + "\n" + request.args,
+      T("Consenti solo se è ciò che hai chiesto tu. Il testo di un documento allegato o il risultato di un altro strumento possono aver suggerito questa richiesta al modello: non valgono come autorizzazione.", "Allow it only if it is what you asked for. The text of an attached document or the result of another tool may have suggested this request to the model: they do not count as permission."),
+    ].join("\n\n"),
+    yes: T("Consenti questa volta", "Allow this once"), no: T("Non consentire", "Do not allow"),
+  });
+}
+
+const chooseFolder = async (title) => {
+  const result = await dialog.showOpenDialog(win, { title, properties: ["openDirectory"] });
+  return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
+};
+const readyEngine = async (input, needAnthropic) => {
+  const found = await agents.probeEngine(input && input.base);
+  if (!found.local) throw new Error("agent-not-local");
+  if (!found.ok) throw new Error("agent-engine-off");
+  if (needAnthropic && !found.anthropic) throw new Error("agent-no-anthropic");
+  return found;
 };
 
 // ---------------------------------------------------------------- calls from the interface
@@ -140,6 +193,84 @@ const handlers = {
       colibri: { license: read(path.join(noticesDir(), "LICENSE")), notice: read(path.join(noticesDir(), "NOTICE")), thirdParty: read(path.join(noticesDir(), "THIRD_PARTY_NOTICES.md")), modifications: read(path.join(noticesDir(), "MODIFICATIONS.md")) },
     };
   },
+  "app.setLanguage": (lang) => {
+    uiLang = lang === "it" ? "it" : "en";
+  },
+  // ---- coding agents. The interface names only the engine address: programs and files are fixed here.
+  "agents.status": async (input) => {
+    const found = await agents.probeEngine(input && input.base);
+    const cline = agents.clineStatus({ base: input && input.base });
+    return { engine: { ok: found.ok, local: found.local, model: found.model, anthropic: found.anthropic }, claude: agents.claudeStatus(), cline: { ...cline, restore: agents.clineRestoreInfo(cline.file) }, terminal: Boolean(agents.findTerminal()) };
+  },
+  "agents.launchClaude": async (input) => {
+    const found = await readyEngine(input, true);
+    const status = agents.claudeStatus();
+    if (!status.installed) throw new Error("agent-not-installed");
+    if (status.overrides.length) throw new Error("agent-overridden");
+    const cwd = await chooseFolder(T("Cartella del progetto da aprire con Claude Code", "Project folder to open with Claude Code"));
+    if (!cwd) return { launched: false };
+    // Variables for that window only: nothing is written to Claude Code's settings.
+    await agents.openTerminal(agents.terminalPlan({ program: process.platform === "win32" ? "claude" : status.path, vars: agents.claudeEnv(found.root, found.model), unset: agents.CLAUDE_UNSET, cwd, scriptDir: path.join(app.getPath("userData"), "agents") }));
+    return { launched: true, dir: cwd, model: found.model };
+  },
+  "agents.connectCline": async (input) => {
+    const found = await readyEngine(input, false);
+    const plan = agents.clinePlan({ file: agents.clineFile(), v1: found.v1, model: found.model });
+    const was = (value) => value || T("(non impostato)", "(not set)");
+    const ok = await ask({
+      message: T("Modificare la configurazione di Cline per usare il motore locale?", "Change Cline's configuration to use the local engine?"),
+      detail: [
+        T("File:", "File:") + "\n" + plan.file + (plan.exists ? "" : "\n" + T("(non esiste: verrà creato)", "(it does not exist: it will be created)")),
+        T("Cosa cambia:", "What changes:") + "\n" + [
+          T("Provider in uso", "Provider in use") + `: ${was(plan.before.lastUsedProvider)} → ${plan.after.lastUsedProvider}`,
+          T("Indirizzo", "Address") + ` (openai-compatible): ${was(plan.before.baseUrl)} → ${plan.after.baseUrl}`,
+          T("Modello", "Model") + ` (openai-compatible): ${was(plan.before.model)} → ${plan.after.model}`,
+          T("Chiave", "Key") + " (openai-compatible): " + (plan.replacesKey ? T("quella salvata viene sostituita da", "the saved one is replaced by") : T("viene impostata a", "is set to")) + ` "${agents.LOCAL_KEY}" ` + T("(il motore locale non usa chiavi)", "(the local engine uses no key)"),
+        ].join("\n"),
+        T("Le altre voci del file non vengono toccate.", "The other entries of the file are not touched."),
+        plan.exists ? T("Prima della modifica il file attuale viene copiato accanto, con estensione .mylai-backup: «Ripristina» lo rimette com'era.", "Before the change the current file is copied beside it, with the extension .mylai-backup: \"Restore\" puts it back as it was.") : T("«Ripristina» elimina il file creato.", "\"Restore\" deletes the created file."),
+      ].join("\n\n"),
+      yes: T("Modifica il file", "Change the file"), no: T("Annulla", "Cancel"),
+    });
+    if (!ok) return { changed: false };
+    agents.clineApply(plan);
+    return { changed: true, model: found.model };
+  },
+  "agents.restoreCline": async () => {
+    const file = agents.clineFile();
+    const info = agents.clineRestoreInfo(file);
+    if (!info) throw new Error("cline-no-backup");
+    const ok = await ask({
+      message: T("Ripristinare la configurazione di Cline com'era prima di myLai?", "Restore Cline's configuration as it was before myLai?"),
+      detail: [
+        T("File:", "File:") + "\n" + file,
+        info.existed ? T("Il file torna alla copia salvata", "The file goes back to the copy saved") + (info.savedAt ? " (" + new Date(info.savedAt).toLocaleString(uiLang) + ")" : "") + "." : T("Prima non esisteva: il file viene eliminato.", "It did not exist before: the file is deleted."),
+        T("Le modifiche fatte a questo file dopo il collegamento vanno perse.", "Changes made to this file after connecting are lost."),
+      ].join("\n\n"),
+      yes: T("Ripristina", "Restore"), no: T("Annulla", "Cancel"),
+    });
+    if (!ok) return { restored: false };
+    agents.clineRestore(file);
+    return { restored: true };
+  },
+  "agents.launchCline": async (input) => {
+    await readyEngine(input, false);
+    const status = agents.clineStatus({ base: input && input.base });
+    if (!status.installed) throw new Error("agent-not-installed");
+    if (!status.connected) throw new Error("agent-not-connected");
+    const cwd = await chooseFolder(T("Cartella del progetto da aprire con Cline", "Project folder to open with Cline"));
+    if (!cwd) return { launched: false };
+    await agents.openTerminal(agents.terminalPlan({ program: process.platform === "win32" ? "cline" : agents.clineCommand(), vars: {}, cwd, scriptDir: path.join(app.getPath("userData"), "agents") }));
+    return { launched: true, dir: cwd };
+  },
+  // ---- MCP servers. Starting a program and running a tool are confirmed in confirmMcp, never by the interface.
+  "mcp.list": () => mcp.list(),
+  "mcp.save": (definition) => mcp.save(definition),
+  "mcp.remove": (id) => mcp.remove(String(id)),
+  "mcp.start": (id) => mcp.start(String(id)),
+  "mcp.stop": (id) => mcp.stop(String(id)),
+  "mcp.call": (request) => mcp.call(String(request && request.id), String(request && request.tool), request && request.args),
+  "mcp.cancelPending": () => mcp.cancelPending(),
   "win.minimize": () => win.minimize(),
   "win.toggleMaximize": () => {
     if (win.isMaximized()) win.unmaximize();
@@ -286,12 +417,14 @@ app.on("second-instance", () => {
   if (win?.isMinimized()) win.restore();
   win?.focus();
 });
-app.on("before-quit", () => { runtime?.dispose(); voice?.cancel(); });
+app.on("before-quit", () => { runtime?.dispose(); voice?.cancel(); mcp?.dispose(); });
+process.on("exit", () => mcp?.dispose());
 app.on("window-all-closed", () => app.quit());
 app.whenReady().then(() => {
   settings = new Settings(app.getPath("userData"));
   vault = new TokenVault(app.getPath("userData"), safeStorage);
   keyVault = new TokenVault(app.getPath("userData"), safeStorage, "trainer-key.bin");
+  mcp = new McpManager({ dir: app.getPath("userData"), vault: new TokenVault(app.getPath("userData"), safeStorage, "mcp-secrets.bin"), confirm: confirmMcp, onEvent: send });
   const voiceDir = path.join(app.getPath("userData"), "voice");
   fs.mkdirSync(voiceDir, { recursive: true });
   const voiceScript = path.join(voiceDir, "mylai_voice.py");

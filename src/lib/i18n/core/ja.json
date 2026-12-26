@@ -4,6 +4,7 @@
   "nav.hub": "モデルハブ",
   "nav.inference": "推論",
   "nav.train": "トレーニング",
+  "nav.agents": "エージェント",
   "nav.history": "履歴",
   "nav.statistics": "統計",
   "nav.logs": "ログ",

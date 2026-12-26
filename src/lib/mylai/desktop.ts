@@ -1,5 +1,6 @@
 /** The bridge the desktop app exposes (electron/preload.cjs). Absent in a browser preview. */
 import type { HardwareReport } from "./hardware";
+import type { McpCallResult, McpDefinition, McpServerView } from "./mcp-tools";
 
 export interface PythonInfo { cmd: string; version: string; source: "mylai" | "system" }
 export interface EngineStatus { supported: boolean; platform: string; installed: boolean; version: string | null; cuda: boolean; pinnedVersion: string; dir: string }
@@ -10,11 +11,17 @@ export interface UpdateState { status: "idle" | "checking" | "current" | "availa
 export interface DesktopSettings { updateMode: "auto" | "manual"; modelsDir: string }
 export interface Licenses { mylai: { license: string; notice: string }; colibri: { license: string; notice: string; thirdParty: string; modifications: string } }
 export interface TrainerResponse { ok: boolean; status: number; data: unknown }
+export interface AgentsStatus {
+  engine: { ok: boolean; local: boolean; model: string | null; anthropic: boolean };
+  claude: { installed: boolean; path: string | null; overrides: string[] };
+  cline: { installed: boolean; file: string; exists: boolean; supported: boolean; connected: boolean; model: string | null; backup: boolean; restore: { existed: boolean; savedAt: string | null } | null };
+  terminal: boolean;
+}
 export type DesktopEvent = { scope: string; [key: string]: unknown };
 
 export interface DesktopBridge {
   platform: string;
-  app: { info(): Promise<AppInfo>; setAutostart(on: boolean): Promise<boolean>; openExternal(url: string): Promise<void>; licenses(): Promise<Licenses> };
+  app: { setLanguage(lang: string): Promise<void>; info(): Promise<AppInfo>; setAutostart(on: boolean): Promise<boolean>; openExternal(url: string): Promise<void>; licenses(): Promise<Licenses> };
   win: { minimize(): Promise<void>; toggleMaximize(): Promise<boolean>; close(): Promise<void>; isMaximized(): Promise<boolean> };
   settings: { get(): Promise<DesktopSettings>; set(patch: Partial<DesktopSettings>): Promise<DesktopSettings>; chooseModelsDir(): Promise<string | null> };
   python: { detect(): Promise<PythonInfo | null>; install(): Promise<PythonInfo> };
@@ -27,6 +34,24 @@ export interface DesktopBridge {
   trainerKey: { status(): Promise<TokenStatus>; set(key: string): Promise<TokenStatus>; clear(): Promise<TokenStatus> };
   trainer: { request(request: { base: string; method: string; path: string; body?: unknown; withToken?: boolean }): Promise<TrainerResponse> };
   voice: { status(): Promise<{ ready: boolean; busy: boolean; model: string }>; install(): Promise<{ ready: boolean; busy: boolean; model: string }>; transcribe(audio: ArrayBuffer): Promise<{ text: string; language: string }>; cancel(): Promise<void> };
+  /** Coding agents. The interface passes only the engine address; programs, files and confirmations belong to the desktop app. */
+  agents: {
+    status(input: { base: string }): Promise<AgentsStatus>;
+    launchClaude(input: { base: string }): Promise<{ launched: boolean; dir?: string; model?: string }>;
+    connectCline(input: { base: string }): Promise<{ changed: boolean; model?: string }>;
+    restoreCline(): Promise<{ restored: boolean }>;
+    launchCline(input: { base: string }): Promise<{ launched: boolean; dir?: string }>;
+  };
+  /** MCP servers. `start` and `call` succeed only after the user agreed in a window the interface cannot answer. */
+  mcp: {
+    list(): Promise<{ servers: McpServerView[]; encryption: boolean }>;
+    save(definition: McpDefinition): Promise<McpServerView>;
+    remove(id: string): Promise<boolean>;
+    start(id: string): Promise<McpServerView>;
+    stop(id: string): Promise<boolean>;
+    call(request: { id: string; tool: string; args: Record<string, unknown> }): Promise<McpCallResult>;
+    cancelPending(): Promise<void>;
+  };
   updates: { get(): Promise<UpdateState>; check(): Promise<UpdateState>; download(): Promise<UpdateState>; install(): Promise<void> };
   onEvent(listener: (event: DesktopEvent) => void): () => void;
 }

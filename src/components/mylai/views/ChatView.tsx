@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Download, FileText, MoreHorizontal, PanelLeft, Paperclip, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Download, FileText, MoreHorizontal, PanelLeft, Paperclip, Pencil, Plus, Trash2, Wrench, X } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useI18n } from "@/lib/i18n";
@@ -9,6 +9,7 @@ import { conversationToMarkdown, exportFileName, sortConversations, type Convers
 import { DOC_ACCEPT, DOC_LIMITS, DocumentError, documentErrorText, extractDocument } from "@/lib/mylai/documents";
 import { downloadText, fmtInt, fmtTps } from "@/lib/mylai/format";
 import { newId } from "@/lib/mylai/ids";
+import { mcpErrorText, type ToolStep } from "@/lib/mylai/mcp-tools";
 import { useApp } from "../store";
 import { CopyButton } from "../CopyButton";
 import { Markdown } from "../Markdown";
@@ -22,6 +23,32 @@ function LeftBox({ left, contextTokens, title }: { left: ContextLeft; contextTok
     <div className="leftbox" role="alert">
       <b>{title}</b>
       <ul>{leftLines(left, contextTokens).map(([it, en]) => <li key={en}>{L(it, en)}</li>)}</ul>
+    </div>
+  );
+}
+
+/** One tool request of the model: what was asked, whether the user allowed it, and the text that came back. Plain text only. */
+function ToolCard({ step, live }: { step: ToolStep; live: boolean }) {
+  const { L, lang } = useI18n();
+  const status: Record<ToolStep["status"], [string, string]> = {
+    waiting: live ? ["In attesa del tuo consenso nella finestra di myLai", "Waiting for your consent in the myLai window"] : ["Interrotta", "Interrupted"],
+    done: ["Eseguita con il tuo consenso", "Run with your consent"],
+    failed: ["Non riuscita", "Failed"],
+    denied: ["Non consentita: non è stato eseguito nulla", "Not allowed: nothing was run"],
+    invalid: ["Richiesta non valida: non è stato eseguito nulla", "Invalid request: nothing was run"],
+  };
+  return (
+    <div className={"toolstep " + step.status}>
+      <div className="toolstep-head"><Wrench size={13} aria-hidden="true" /><b>{step.server} · {step.tool}</b><span>{L(...status[step.status])}</span></div>
+      <pre aria-label={L("Parametri", "Parameters")}>{step.args || "{}"}</pre>
+      {step.error && step.status === "failed" ? <p>{L(...mcpErrorText(step.error))}</p> : null}
+      {step.result !== undefined ? (
+        <details>
+          <summary>{L("Risultato ricevuto dal modello", "Result the model received")} ({fmtInt(step.result.length, lang)} {L("caratteri", "characters")})</summary>
+          <pre>{step.result}</pre>
+        </details>
+      ) : null}
+      {step.cut ? <p className="cut">{L(`Risultato tagliato: il modello ha ricevuto solo i primi ${fmtInt(step.cut.shown, lang)} caratteri su ${fmtInt(step.cut.total, lang)}.`, `Result cut: the model received only the first ${fmtInt(step.cut.shown, lang)} of ${fmtInt(step.cut.total, lang)} characters.`)}</p> : null}
     </div>
   );
 }
@@ -68,9 +95,9 @@ export function ChatView() {
   // What would not fit if this message were sent now: shown before sending, never cut silently.
   const preview = useMemo(() => {
     if (!docs.length && !(input.trim() && app.msgs.some((m) => m.docs?.length))) return null;
-    const plan = buildPrompt({ history: [...app.msgs, { id: "draft", role: "user", content: input, ...(docs.length ? { docs } : {}) }], contextTokens: app.cfg.ctx, replyTokens: app.cfg.maxTok, nonce: "preview", measureOnly: true });
+    const plan = buildPrompt({ history: [...app.msgs, { id: "draft", role: "user", content: input, ...(docs.length ? { docs } : {}) }], contextTokens: app.chatCtx, tools: app.chatTools.specs.length > 0, replyTokens: app.cfg.maxTok, nonce: "preview", measureOnly: true });
     return nothingLeft(plan.left) ? null : plan.left;
-  }, [docs, app.msgs, input, app.cfg.ctx, app.cfg.maxTok]);
+  }, [docs, app.msgs, input, app.chatCtx, app.chatTools, app.cfg.maxTok]);
 
   // The field and the attachments are emptied only when the message was really accepted: what is
   // typed while the model is still answering (or while the engine is stopped) stays where it is.
@@ -104,7 +131,7 @@ export function ChatView() {
   };
 
   const exportChat = (conv: Conversation) =>
-    downloadText(exportFileName(conv.title), conversationToMarkdown(conv, { you: L("Tu", "You"), assistant: "myLai", attachments: L("Allegati", "Attachments"), simulated: L("simulazione", "simulation"), untitled: L("Chat senza titolo", "Untitled chat"), exported: L("Ultimo aggiornamento", "Last updated") }, lang), "text/markdown;charset=utf-8");
+    downloadText(exportFileName(conv.title), conversationToMarkdown(conv, { you: L("Tu", "You"), assistant: "myLai", attachments: L("Allegati", "Attachments"), simulated: L("simulazione", "simulation"), untitled: L("Chat senza titolo", "Untitled chat"), exported: L("Ultimo aggiornamento", "Last updated"), tools: L("Strumenti MCP", "MCP tools") }, lang), "text/markdown;charset=utf-8");
   const saveRename = () => {
     if (renaming?.title.trim()) app.renameChat(renaming.id, renaming.title);
     setRenaming(null);
@@ -179,11 +206,12 @@ export function ChatView() {
               <div key={m.id} className="msg u">
                 {m.content}
                 {m.docs?.length ? <div className={"chips" + (m.content ? " mt-2" : "")}>{m.docs.map((d) => <DocChip key={d.id} doc={d} />)}</div> : null}
-                {m.left && !nothingLeft(m.left) ? <LeftBox left={m.left} contextTokens={app.cfg.ctx} title={L("Non tutto è entrato nel contesto del modello", "Not everything fitted in the model's context")} /> : null}
+                {m.left && !nothingLeft(m.left) ? <LeftBox left={m.left} contextTokens={app.chatCtx} title={L("Non tutto è entrato nel contesto del modello", "Not everything fitted in the model's context")} /> : null}
               </div>
             ) : (
               <div key={m.id} className="msg a mdm">
-                {m.content ? <Markdown text={m.content} /> : answeringHere && i === app.msgs.length - 1 ? "…" : ""}
+                {m.tools?.map((step) => <ToolCard key={step.id} step={step} live={answeringHere && i === app.msgs.length - 1} />)}
+                {m.content ? <Markdown text={m.content} /> : answeringHere && i === app.msgs.length - 1 && !m.tools?.length ? "…" : ""}
                 {m.stats ? <div className="meta">{m.stats.sim ? L("Simulazione", "Simulation") : L("Motore reale", "Real engine")} · {fmtTps(m.stats.tps)} token/s · {L("primo token", "first token")} {m.stats.ttft} ms</div> : null}
                 {m.content ? <CopyButton text={m.content} /> : null}
               </div>
@@ -206,7 +234,7 @@ export function ChatView() {
               {reading ? <span className="chip" role="status">{L(`Lettura di ${reading} file sul computer…`, `Reading ${reading} file${reading > 1 ? "s" : ""} on this computer…`)}</span> : null}
             </div>
           ) : null}
-          {preview ? <LeftBox left={preview} contextTokens={app.cfg.ctx} title={L("Attenzione: non tutto entra nel contesto del modello", "Warning: not everything fits in the model's context")} /> : null}
+          {preview ? <LeftBox left={preview} contextTokens={app.chatCtx} title={L("Attenzione: non tutto entra nel contesto del modello", "Warning: not everything fits in the model's context")} /> : null}
           {docs.some((d) => d.emptyPages) ? <p className="mb-2 mt-2 text-xs text-muted-foreground">{L("Alcune pagine non contengono testo (probabilmente scansioni): il modello non le riceve.", "Some pages hold no text (probably scans): the model does not receive them.")}</p> : null}
 
           <VoiceInput onText={(text) => setInput((previous) => previous.trim() ? `${previous.trimEnd()} ${text}` : text)} onBusy={setVoiceBusy} />
@@ -223,6 +251,13 @@ export function ChatView() {
               }} />
             <button type="button" className="btn shrink-0" disabled={voiceBusy || app.busy || reading > 0 || (!input.trim() && !docs.length)} onClick={send}>{L("Invia", "Send")}</button>
           </div>
+          {app.chatTools.specs.length ? (
+            <p className="mt-2 text-xs text-muted-foreground" role="status">
+              <Wrench size={12} aria-hidden="true" className="mr-1 inline" />
+              {L(`${app.chatTools.specs.length} strumenti MCP a disposizione del modello. Ogni uso ti viene chiesto in una finestra di myLai, con i parametri in vista.`, `${app.chatTools.specs.length} MCP tools available to the model. Each use is asked in a myLai window, with its parameters in view.`)}{" "}
+              <Link to="/" search={{ view: "agents" }} className="underline">{L("Gestisci", "Manage")}</Link>
+            </p>
+          ) : null}
           <p className="mt-2 text-xs text-muted-foreground">{L("I file allegati vengono letti su questo computer, senza inviarli in rete. PDF, Word (.docx), TXT e MD.", "Attached files are read on this computer, without sending them over the network. PDF, Word (.docx), TXT and MD.")}</p>
         </div>
       </div>

@@ -4,6 +4,7 @@
   "nav.hub": "Hub ng mga model",
   "nav.inference": "Inference",
   "nav.train": "Mag-train",
+  "nav.agents": "Mga agent",
   "nav.history": "Kasaysayan",
   "nav.statistics": "Mga istatistika",
   "nav.logs": "Mga log",

@@ -4,6 +4,7 @@
   "nav.hub": "Mallikeskus",
   "nav.inference": "Päättely",
   "nav.train": "Koulutus",
+  "nav.agents": "Agentit",
   "nav.history": "Historia",
   "nav.statistics": "Tilastot",
   "nav.logs": "Lokit",

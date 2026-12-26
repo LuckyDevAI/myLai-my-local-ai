@@ -4,6 +4,7 @@
   "nav.hub": "모델 허브",
   "nav.inference": "추론",
   "nav.train": "학습",
+  "nav.agents": "에이전트",
   "nav.history": "기록",
   "nav.statistics": "통계",
   "nav.logs": "로그",

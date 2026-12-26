@@ -4,6 +4,7 @@
   "nav.hub": "Хаб моделей",
   "nav.inference": "Інференс",
   "nav.train": "Навчання",
+  "nav.agents": "Агенти",
   "nav.history": "Історія",
   "nav.statistics": "Статистика",
   "nav.logs": "Журнали",

@@ -4,6 +4,7 @@
   "nav.hub": "Hab model",
   "nav.inference": "Inferens",
   "nav.train": "Latih",
+  "nav.agents": "Ejen",
   "nav.history": "Sejarah",
   "nav.statistics": "Statistik",
   "nav.logs": "Log",

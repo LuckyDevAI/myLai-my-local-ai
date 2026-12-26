@@ -4,6 +4,7 @@
   "nav.hub": "Modellenhub",
   "nav.inference": "Inferentie",
   "nav.train": "Trainen",
+  "nav.agents": "Agents",
   "nav.history": "Geschiedenis",
   "nav.statistics": "Statistieken",
   "nav.logs": "Logboeken",

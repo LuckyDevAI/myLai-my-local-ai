@@ -4,6 +4,7 @@
   "nav.hub": "Centro de modelos",
   "nav.inference": "Inferencia",
   "nav.train": "Entrenar",
+  "nav.agents": "Agentes",
   "nav.history": "Historial",
   "nav.statistics": "Estadísticas",
   "nav.logs": "Registros",

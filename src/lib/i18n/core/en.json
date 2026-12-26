@@ -4,6 +4,7 @@
   "nav.hub": "Model hub",
   "nav.inference": "Inference",
   "nav.train": "Train",
+  "nav.agents": "Agents",
   "nav.history": "History",
   "nav.statistics": "Statistics",
   "nav.logs": "Logs",

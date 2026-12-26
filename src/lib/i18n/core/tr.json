@@ -4,6 +4,7 @@
   "nav.hub": "Model merkezi",
   "nav.inference": "Çıkarım",
   "nav.train": "Eğit",
+  "nav.agents": "Ajanlar",
   "nav.history": "Geçmiş",
   "nav.statistics": "İstatistikler",
   "nav.logs": "Günlükler",

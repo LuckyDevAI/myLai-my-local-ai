@@ -4,6 +4,7 @@
   "nav.hub": "Modelltár",
   "nav.inference": "Következtetés",
   "nav.train": "Tanítás",
+  "nav.agents": "Ügynökök",
   "nav.history": "Előzmények",
   "nav.statistics": "Statisztikák",
   "nav.logs": "Naplók",

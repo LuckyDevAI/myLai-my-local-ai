@@ -4,6 +4,7 @@
   "nav.hub": "Pusat model",
   "nav.inference": "Inferensi",
   "nav.train": "Latih",
+  "nav.agents": "Agen",
   "nav.history": "Riwayat",
   "nav.statistics": "Statistik",
   "nav.logs": "Log",

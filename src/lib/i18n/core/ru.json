@@ -4,6 +4,7 @@
   "nav.hub": "Каталог моделей",
   "nav.inference": "Инференс",
   "nav.train": "Обучение",
+  "nav.agents": "Агенты",
   "nav.history": "История",
   "nav.statistics": "Статистика",
   "nav.logs": "Журналы",

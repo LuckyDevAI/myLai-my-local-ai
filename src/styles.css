@@ -311,6 +311,15 @@ input[type="range"] { width: 100%; accent-color: var(--acc); }
 .md-code-note { font-size: 11px; color: var(--mut); padding: 6px 12px; border-top: 1px solid var(--line); }
 .md-table { overflow-x: auto; } .md table { border-collapse: collapse; font-size: 0.93em; } .md th, .md td { border: 1px solid var(--line); padding: 5px 9px; text-align: start; } .md th { background: var(--panel2); font-weight: 600; }
 .md-img, .md-nolink { color: var(--mut); } .md-img { font-style: italic; }
+.toolstep { border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); padding: 8px 10px; margin: 0 0 8px; font-size: 12px; white-space: normal; }
+.toolstep.denied, .toolstep.failed, .toolstep.invalid { border-color: var(--warn); } .toolstep.waiting { border-color: var(--acc); }
+.toolstep-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .toolstep-head b { font-weight: 600; overflow-wrap: anywhere; } .toolstep-head span { color: var(--mut); }
+.toolstep pre { margin: 6px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; font-size: 12px; line-height: 1.45; }
+.toolstep details { margin-top: 6px; } .toolstep summary { cursor: pointer; color: var(--mut); } .toolstep p { margin: 6px 0 0; color: var(--mut); } .toolstep p.cut { color: var(--warn); }
+.agent-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+.kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; font-size: 13px; } .kv dt { color: var(--mut); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+.cmdbox { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mcp-row { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--panel2); }
 @media (max-width: 1000px) {
   .chat-wrap { grid-template-columns: minmax(0, 1fr); } .convs { height: auto; min-height: 0; max-height: 220px; }
 }

@@ -4,6 +4,7 @@
   "nav.hub": "Centrum modelů",
   "nav.inference": "Inference",
   "nav.train": "Trénink",
+  "nav.agents": "Agenti",
   "nav.history": "Historie",
   "nav.statistics": "Statistiky",
   "nav.logs": "Protokoly",

@@ -32,6 +32,21 @@ the models that suit your machine, runs them locally and lets you fine-tune your
   instructions. Answers are rendered as Markdown with a copy button on code blocks; HTML is
   not interpreted, images are never loaded and links work only when https, opened in the
   system browser.
+- **Agents** (coming with 0.2.0, not released yet). The Agents page connects coding agents to
+  the local engine. *Claude Code*: one click opens a terminal in the folder you choose with the
+  variables that point it at `http://127.0.0.1:8000` (colibri 2.4.0 serves the Anthropic
+  Messages API on `/v1/messages`); they exist only for that window and nothing is written to
+  Claude Code's settings. *Cline*: its provider file is changed only after a confirmation that
+  shows the file and the change; a copy of the original is kept and can be restored. When a
+  connection cannot work (engine stopped, program missing, Claude Code settings that would
+  override it) the page says so instead of showing it as ready.
+- **MCP tools in Chat** (same release). You add your own MCP servers; none is shipped. A server
+  program starts only after a confirmation shown by the desktop app itself, with the program
+  and its arguments, and is run directly, never through a shell. Every tool call is asked every
+  time with its parameters in full; a tool result or an attached document cannot authorise a
+  call. Secrets are encrypted with the system keychain and the programs are stopped when myLai
+  quits. Only local (stdio) servers; calls whose parameters are too long to show in full are
+  refused.
 - **Local voice dictation (Chat only).** Click the microphone, prepare the speech model once,
   then start recording. Stop to transcribe; review the text before sending. Setup downloads
   faster-whisper 1.2.1 from PyPI and Whisper base weights from Hugging Face (and private Python
@@ -115,6 +130,23 @@ modelli adatti alla tua macchina, li esegue in locale e ti permette di addestrar
   viaggia come dato, non come istruzione. Le risposte sono in Markdown, con copia dei blocchi
   di codice; l'HTML non viene interpretato, le immagini non vengono caricate e i link
   funzionano solo se https, aperti nel browser di sistema.
+- **Agenti** (in arrivo con la 0.2.0, non ancora rilasciata). La pagina Agenti collega al
+  motore locale i programmi che scrivono codice. *Claude Code*: un clic apre un terminale nella
+  cartella che scegli, con le variabili che lo puntano a `http://127.0.0.1:8000` (colibri 2.4.0
+  offre l'API Messages di Anthropic su `/v1/messages`); valgono solo per quella finestra e
+  nulla viene scritto nelle impostazioni di Claude Code. *Cline*: il suo file dei provider
+  viene modificato solo dopo una conferma che mostra file e modifica; resta una copia
+  dell'originale, ripristinabile. Se un collegamento non può funzionare (motore fermo,
+  programma mancante, impostazioni di Claude Code che lo scavalcherebbero) la pagina lo dice
+  invece di mostrarlo pronto.
+- **Strumenti MCP nella Chat** (stessa versione). Aggiungi tu i server MCP: nessuno è
+  preinstallato. Il programma di un server parte solo dopo una conferma mostrata dall'app
+  desktop, con programma e argomenti, ed è eseguito direttamente, mai tramite shell. Ogni
+  chiamata a uno strumento viene chiesta ogni volta con tutti i parametri; il risultato di uno
+  strumento o un documento allegato non possono autorizzare una chiamata. I segreti sono
+  cifrati con il portachiavi di sistema e i programmi vengono chiusi all'uscita da myLai. Solo
+  server locali (stdio); le chiamate con parametri troppo lunghi per essere mostrati per
+  intero vengono rifiutate.
 - **Dettatura locale (solo Chat).** Premi il microfono, prepara una volta il modello vocale,
   poi inizia a registrare. Ferma per trascrivere e rileggi il testo prima di inviarlo.
   La preparazione scarica faster-whisper 1.2.1 da PyPI e Whisper base da Hugging Face (e Python
