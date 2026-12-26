@@ -7,7 +7,15 @@ import { AppProvider, useApp } from "@/components/mylai/store";
 import { ChatView } from "@/components/mylai/views/ChatView";
 import { I18nProvider } from "@/lib/i18n";
 import { conversationStorage, conversationToMarkdown, exportFileName, titleFrom, type Conversation } from "@/lib/mylai/conversations";
+import type { DesktopBridge } from "@/lib/mylai/desktop";
+import { ChatVault, chatsBridge, keychain, tempDir } from "./helpers-chat-vault";
 
+// The desktop app's encrypted store, the real one, over a temporary folder: without it nothing is saved.
+const desk = vi.hoisted(() => ({ bridge: null as DesktopBridge["chats"] | null }));
+vi.mock("@/lib/mylai/conversations", async (original) => {
+  const real = await original<typeof import("@/lib/mylai/conversations")>();
+  return { ...real, conversationStorage: () => real.conversationStorage(desk.bridge) };
+});
 vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a> }));
 vi.mock("@/components/mylai/VoiceInput", () => ({ VoiceInput: () => null }));
 const downloads = vi.hoisted(() => [] as { name: string; text: string }[]);
@@ -37,7 +45,7 @@ function Harness() {
   const app = useApp();
   return <><button type="button" onClick={() => void app.startEngine()}>start engine ({app.cfg.mode}{app.chatsReady ? ", chats ready" : ""})</button><ChatView /></>;
 }
-const stored = () => conversationStorage().loadAll();
+const stored = async () => (await desk.bridge!.list()).conversations as Conversation[];
 const wipe = () => new Promise<void>((resolve) => { const r = indexedDB.deleteDatabase("mylai-chats"); r.onsuccess = r.onerror = r.onblocked = () => resolve(); });
 const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Messaggio" });
 const list = () => screen.getByRole("complementary", { name: "Conversazioni salvate" });
@@ -63,6 +71,7 @@ const openMenu = async (title: string, item: string) => {
 
 beforeEach(async () => {
   await wipe();
+  desk.bridge = chatsBridge(new ChatVault({ dir: tempDir(), safeStorage: keychain() }));
   downloads.length = 0;
   localStorage.setItem("mylai.lang", "it");
   localStorage.setItem("mylai.cfg", JSON.stringify({ mode: "live", liveBase: "http://127.0.0.1:8000/v1" }));
@@ -176,14 +185,15 @@ describe("Conversation storage and export", () => {
   const conv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({ id, title: id, titleEdited: false, createdAt: 1, updatedAt: 1, messages: [], ...extra });
   it("keeps the order of operations: a delete asked after a save wins", async () => {
     const store = conversationStorage();
+    await store.load();
     void store.put(conv("a"));
     void store.put(conv("b"));
-    void store.remove("a");
+    void store.remove(["a"]);
     void store.put(conv("b", { title: "b2" }));
-    expect((await store.loadAll()).map((c) => [c.id, c.title])).toEqual([["b", "b2"]]);
+    expect((await store.load()).list.map((c) => [c.id, c.title])).toEqual([["b", "b2"]]);
     void store.put(conv("c"));
-    await store.clear();
-    expect(await conversationStorage().loadAll()).toEqual([]);
+    await store.remove(["b", "c"]);
+    expect((await conversationStorage().load()).list).toEqual([]);
   });
   it("titles a chat from its first line or its first file, and makes a safe file name", () => {
     expect(titleFrom("  Come   funziona?\nseconda riga")).toBe("Come funziona?");

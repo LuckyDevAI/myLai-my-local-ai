@@ -10,6 +10,7 @@ import { canSendKey, canSendToken } from "@/lib/mylai/trainer-rules";
 import { fromYaml, toYaml, type FlatValue } from "@/lib/mylai/yaml";
 import { useApp } from "../store";
 import { Field, LossChart, Range, Seg, Sel, Tile } from "../ui";
+import { ServiceData } from "../ServiceData";
 import { GuidedView } from "./GuidedView";
 import { RunsTable } from "./HistoryView";
 
@@ -276,6 +277,7 @@ export function TrainView() {
                   <button type="button" className="btn ghost" onClick={exportReport}>training_report.json</button>
                 </div>
               ) : null}
+              <ServiceData />
               <div className="card"><h3>{L("Ultimi eventi", "Latest events")}</h3><div className="console mt-3">{app.logs.slice(0, 10).map((l) => <div key={l.id} className={l.level}>[{new Date(l.at).toLocaleTimeString(lang)}] {l.text}</div>)}</div></div>
             </>
           ) : null}

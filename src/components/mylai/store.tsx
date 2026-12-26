@@ -18,7 +18,7 @@ import { listModels, streamChat, type ChatMessage } from "@/lib/mylai/live";
 import { MAX_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, RESULT_CHARS, parseToolArguments, toolCatalog, toolResultMessage, type McpServerView, type ToolStep } from "@/lib/mylai/mcp-tools";
 import { SimEngine, type EngineSnapshot, type LogEvent } from "@/lib/mylai/sim-engine";
 import { SimTrainer, type TrainSnapshot } from "@/lib/mylai/sim-trainer";
-import { TrainerError, getJob, startJob, stopJob } from "@/lib/mylai/trainer-client";
+import { TrainerError, deleteJob, getJob, startJob, stopJob } from "@/lib/mylai/trainer-client";
 import { canSendKey, canSendToken } from "@/lib/mylai/trainer-rules";
 import { trainerErrorText } from "@/lib/mylai/trainer-errors";
 import { useGuided, type DoneJob } from "./use-guided";
@@ -622,6 +622,9 @@ function useStore() {
   const jobRef = useRef<{ id: string; base: string; key: string | null } | null>(null);
   /** The last job the service trained to the end: the only thing a before/after comparison may use. */
   const [doneJob, setDoneJob] = useState<DoneJob | null>(null);
+  /** The last job sent to the training service: its examples are on that service until they are deleted. `data`: what is still there. */
+  const [adapterDeleted, setAdapterDeleted] = useState(false);
+  const [serviceJob, setServiceJob] = useState<(DoneJob & { data: "all" | "adapter" }) | null>(null);
   /** Whether the current or last run was started by the guided path (its examples) or from Configure (a dataset file). */
   const [guidedRun, setGuidedRun] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -665,6 +668,7 @@ function useStore() {
     setTHist([]);
     setRunMode(tc.mode);
     setDoneJob(null);
+    setAdapterDeleted(false);
     setGuidedRun(Boolean(given));
     if (tc.mode === "sim") {
       trRef.current = new SimTrainer(tc, tm, given ? given.length : (ds?.rows.length ?? 0), hwSummary ? hwSummary.vramGB : null);
@@ -687,6 +691,7 @@ function useStore() {
       const config = { ...rest, base_model: tm.hf, task: tm.task, target_modules: tm.targets };
       const id = await startJob(tc.trainBase, config, samples, { key: memoryKey, ...(tokenSet ? { token: { memory: memoryToken } } : {}) });
       jobRef.current = { id, base: tc.trainBase, key: memoryKey };
+      setServiceJob({ id, base: tc.trainBase, key: memoryKey, data: "all" });
       setTSnap(null);
       setTState("running");
       setTraining(true);
@@ -743,6 +748,36 @@ function useStore() {
     }
   }, [runMode, finalizeTrain, pushLog]);
 
+  /**
+   * Erase from the training service what the last job left there (examples, logs, checkpoints, comparisons),
+   * with or without the adapter. Returns the outcome; nothing is assumed deleted unless the service says so.
+   */
+  const deleteServiceData = useCallback(async (keepAdapter: boolean): Promise<{ ok: true; adapterKept: boolean; gone: boolean } | { ok: false; text: [string, string] }> => {
+    const job = serviceJob;
+    if (!job || training) return { ok: false, text: ["Non c'è un job da eliminare, oppure è ancora in corso: fermalo prima.", "There is no job to delete, or it is still running: stop it first."] };
+    const finish = (adapterKept: boolean, gone: boolean) => {
+      setServiceJob(adapterKept ? { ...job, data: "adapter" } : null);
+      // Without the adapter there is nothing left to compare.
+      if (!adapterKept) {
+        setDoneJob((current) => (current?.id === job.id ? null : current));
+        setAdapterDeleted(true);
+      }
+      pushLog("info", Lref.current(`Servizio di addestramento: dati del job ${job.id} eliminati${adapterKept ? ", adattatore conservato" : ", adattatore compreso"}.`, `Training service: data of job ${job.id} deleted${adapterKept ? ", adapter kept" : ", adapter included"}.`));
+      return { ok: true as const, adapterKept, gone };
+    };
+    try {
+      const { adapterKept } = await deleteJob(job.base, job.id, keepAdapter, job.key);
+      return finish(adapterKept, false);
+    } catch (error) {
+      const code = error instanceof TrainerError ? error.code : "unreachable";
+      // The service no longer has the folder (already deleted, or its temporary folder was cleared).
+      if (code === "not-found") return finish(false, true);
+      if (code === "busy") return { ok: false, text: ["Il servizio sta ancora lavorando su questo job (addestramento o confronto): fermalo, poi riprova. Non è stato eliminato nulla.", "The service is still working on this job (training or comparison): stop it, then try again. Nothing was deleted."] };
+      const [it, en] = trainerErrorText(code, job.base, error instanceof TrainerError ? error.status : 0);
+      return { ok: false, text: [it + " Non è stato eliminato nulla.", en + " Nothing was deleted."] };
+    }
+  }, [serviceJob, training, pushLog]);
+
   const pickTrainModel = useCallback((id: string) => {
     const m = TRAIN_MODELS.find((x) => x.id === id);
     if (m) setTc((c) => ({ ...c, model: id, batch: m.defBatch, ctx: m.defCtx, lr: m.defLr }));
@@ -751,17 +786,17 @@ function useStore() {
   const guided = useGuided({
     L: Lref,
     engine: running && cfg.mode === "live" && apiModel ? { base: cfg.liveBase, model: apiModel } : null,
-    trainMode: tc.mode, trainBase: tc.trainBase, trainModel: tm.name, training, tState, doneJob, guidedRun, memoryKey, tokenSet, memoryToken, startTrain, pushLog,
+    trainMode: tc.mode, trainBase: tc.trainBase, trainModel: tm.name, training, tState, doneJob, adapterDeleted, guidedRun, memoryKey, tokenSet, memoryToken, startTrain, pushLog,
   });
 
   return {
-    guided, doneJob,
+    guided, doneJob, serviceJob, deleteServiceData,
     bridge, theme, setTheme, cfg, setCfg, set, tc, setTc, setT, runs, setRuns, logs, setLogs, pushLog, tutorialOpen, setTutorialOpen, closeTutorial, helpOpen, setHelpOpen,
     appInfo, dsettings, setDsettings, python, engine, setEngine, hw, hwSummary, setup, runSetup, installPython, measure, measuring, installed, modelDl, downloadModel, cancelDownload,
     tokenSet, tokenStatus, saveToken, clearToken, keySet, keyStatus, saveKey, clearKey, updates, setUpdates, maximized, setAppInfo,
     running, starting, snap, hist, engRef, simModel, managed, apiModel, liveStats, startEngine, stopEngine,
     mcpServers, mcpEncryption, refreshMcp, chatTools, chatCtx,
-    msgs, busy, sendChat, stopChat, newChat, conversations: chats.convs, chatsReady: chats.ready, chatsSaved: chats.saved, activeId, busyConvId, openChat, renameChat, deleteChat, deleteAllChats,
+    msgs, busy, sendChat, stopChat, newChat, conversations: chats.convs, chatsReady: chats.ready, chatProtection: chats.protection, chatSaveFailed: chats.saveFailed, deletePlainChats: chats.deletePlain, useNewChatKey: chats.useNewKey, deleteUnreadableChats: chats.deleteUnreadable, retryChats: chats.reload, activeId, busyConvId, openChat, renameChat, deleteChat, deleteAllChats,
     ds, setDs, dsErr, loadDataset,
     training, stopping, tSnap, tHist, tState, runMode, tm, startTrain, stopTrain, pickTrainModel,
   };

@@ -25,6 +25,14 @@ the models that suit your machine, runs them locally and lets you fine-tune your
   `http://127.0.0.1:8000/v1`.
 - **Private conversations and documents** (coming with 0.2.0, not released yet). Chats are
   saved only on your computer: list, resume, rename, delete, delete all, export as Markdown.
+  On disk they are encrypted, with the text of their attachments (AES-256-GCM, one file per
+  chat): the key is kept by the system keychain and never written in clear text. Chats saved
+  in clear text by an earlier build are encrypted at the first start and the clear copies are
+  erased. Where no keychain can protect the key (on Linux, when neither GNOME Keyring nor
+  KWallet is running) chats are not saved at all and the page says so: they are never written
+  in clear text. If the key can no longer be read, the saved chats stay on disk untouched and
+  a new key is used only when you ask for it. A written message larger than the model's
+  context is announced before it is sent, and Enter does not send it.
   Attach PDF, Word (.docx), TXT and MD files: their text is extracted on your computer, with
   no network request. Password-protected files, scans without text and damaged files are
   refused with the reason. When a document is larger than the model's context, a notice says
@@ -145,7 +153,15 @@ modelli adatti alla tua macchina, li esegue in locale e ti permette di addestrar
   OpenAI su `http://127.0.0.1:8000/v1`.
 - **Conversazioni e documenti privati** (in arrivo con la 0.2.0, non ancora rilasciata). Le
   chat sono salvate solo sul computer: elenco, riprendi, rinomina, elimina, elimina tutte,
-  esporta in Markdown. Puoi allegare PDF, Word (.docx), TXT e MD: il testo viene estratto
+  esporta in Markdown. Sul disco sono cifrate, con il testo degli allegati (AES-256-GCM, un
+  file per chat): la chiave è custodita dal portachiavi di sistema e non viene mai scritta
+  in chiaro. Le chat salvate in chiaro da una versione precedente vengono cifrate al primo
+  avvio e le copie in chiaro eliminate. Dove nessun portachiavi può proteggere la chiave (su
+  Linux, se non sono in funzione né GNOME Keyring né KWallet) le chat non vengono salvate
+  affatto e la pagina lo dice: non vengono mai scritte in chiaro. Se la chiave non si può
+  più leggere, le chat salvate restano sul disco intatte e una nuova chiave viene usata solo
+  su tua richiesta. Un messaggio scritto più lungo del contesto del modello viene segnalato
+  prima dell'invio, e Invio non lo invia. Puoi allegare PDF, Word (.docx), TXT e MD: il testo viene estratto
   sul computer, senza richieste di rete. File protetti da password, scansioni senza testo e
   file danneggiati vengono rifiutati con il motivo. Se un documento supera il contesto del
   modello, un avviso dice quanta parte entra e cosa resta fuori. Il contenuto dei documenti

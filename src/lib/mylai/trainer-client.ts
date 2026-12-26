@@ -1,6 +1,7 @@
 /**
- * The real training service: POST /train, GET /train/{id}, POST /train/{id}/stop, and the
- * before/after comparison POST /compare, GET /compare/{id}, POST /compare/{id}/stop.
+ * The real training service: POST /train, GET /train/{id}, POST /train/{id}/stop, the
+ * before/after comparison POST /compare, GET /compare/{id}, POST /compare/{id}/stop, and the
+ * deletion of what a job left there: DELETE /train/{id}, DELETE /train/{id}/data, DELETE /compare/{id}.
  * Every call carries the service key (Authorization: Bearer). In the desktop app the request is
  * made by the main process, which adds the encrypted key and token; in a browser preview it is
  * made here and both live only in memory. Neither travels over plain http to another machine.
@@ -96,3 +97,25 @@ export async function startCompare(base: string, job: string, questions: string[
 export const getCompare = async (base: string, id: string, key?: string | null) => readCompare(await request(base, "GET", "/compare/" + id, undefined, { key: key ?? null }));
 
 export const stopCompare = async (base: string, id: string, key?: string | null) => readCompare(await request(base, "POST", "/compare/" + id + "/stop", undefined, { key: key ?? null }));
+
+const safeId = (id: string) => {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new TrainerError("http", 400);
+  return id;
+};
+
+/**
+ * Erase from the service what a job left there: the examples, the logs, the checkpoints and its
+ * comparisons; and the adapter too unless `keepAdapter`. Returns whether an adapter was kept
+ * (a job that did not finish has none). The service refuses while the job is running.
+ */
+export async function deleteJob(base: string, id: string, keepAdapter: boolean, key?: string | null): Promise<{ adapterKept: boolean }> {
+  const data = (await request(base, "DELETE", "/train/" + safeId(id) + (keepAdapter ? "/data" : ""), undefined, { key: key ?? null })) as { deleted?: unknown; adapter_kept?: unknown } | null;
+  if (data?.deleted !== true) throw new TrainerError("http", 500);
+  return { adapterKept: data.adapter_kept === true };
+}
+
+/** Erase one comparison (its questions and answers) from the service. */
+export async function deleteCompare(base: string, id: string, key?: string | null): Promise<void> {
+  const data = (await request(base, "DELETE", "/compare/" + safeId(id), undefined, { key: key ?? null })) as { deleted?: unknown } | null;
+  if (data?.deleted !== true) throw new TrainerError("http", 500);
+}

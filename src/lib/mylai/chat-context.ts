@@ -6,7 +6,9 @@
  *    for that request, so file content cannot forge the end of its own block; it is never placed
  *    in the system message and the system message says it is data, not instructions;
  *  - when the conversation is larger than the model's context, nothing is cut silently: the
- *    result lists every file that enters only in part and how many older messages are left out.
+ *    result lists every file that enters only in part and how many older messages are left out;
+ *  - when the written message alone is larger than the context, the result says so (`left.message`):
+ *    the page shows it before sending and asks for a deliberate click.
  */
 import type { ChatMessage } from "./live";
 import type { DocKind } from "./documents";
@@ -15,7 +17,12 @@ import type { ToolStep } from "./mcp-tools";
 export interface ChatDoc { id: string; name: string; kind: DocKind; text: string; pages?: number; emptyPages?: number; pageStarts?: number[] }
 export interface LeftDoc { name: string; total: number; included: number; pages?: number; pagesIncluded?: number }
 /** What the model did not receive for a turn. Empty when everything fitted. */
-export interface ContextLeft { olderMessages: number; docs: LeftDoc[] }
+export interface ContextLeft {
+  olderMessages: number;
+  docs: LeftDoc[];
+  /** Set when the written message alone is larger than the context: its length and the room there is, in characters. */
+  message?: { chars: number; room: number };
+}
 export interface ChatBubble {
   id: string;
   role: "user" | "assistant";
@@ -102,6 +109,8 @@ export function buildPrompt(options: { history: ChatBubble[]; contextTokens: num
       for (const older of history.slice(0, i + 1)) for (const doc of older.docs ?? []) left.docs.push({ name: doc.name, total: doc.text.length, included: 0, ...(doc.pages ? { pages: doc.pages, pagesIncluded: 0 } : {}) });
       break;
     }
+    // The message is sent as written (it is never cut here), but it cannot fit: the engine would cut or refuse it.
+    if (newest && m.content.length > remaining) left.message = { chars: m.content.length, room: remaining };
     remaining -= m.content.length;
     const blocks: string[] = [];
     const docs = m.docs ?? [];
@@ -126,12 +135,29 @@ export function buildPrompt(options: { history: ChatBubble[]; contextTokens: num
   return { messages: [{ role: "system", content: system }, ...turns], left, budgetChars, usedChars: budgetChars - remaining };
 }
 
-export const nothingLeft = (left: ContextLeft | undefined) => !left || (left.olderMessages === 0 && left.docs.length === 0);
+export const nothingLeft = (left: ContextLeft | undefined) => !left || (left.olderMessages === 0 && left.docs.length === 0 && !left.message);
+
+/**
+ * Would the message being written go over the context by itself? Checked before sending, whatever
+ * else is in the conversation. Returns its estimated size and the room there is, in tokens, or null.
+ */
+export function messageOverflow(options: { text: string; contextTokens: number; replyTokens: number; tools?: boolean }): { tokens: number; room: number } | null {
+  const plan = buildPrompt({ history: [{ id: "draft", role: "user", content: options.text }], contextTokens: options.contextTokens, replyTokens: options.replyTokens, nonce: "0".repeat(24), measureOnly: true, ...(options.tools ? { tools: true } : {}) });
+  return plan.left.message ? { tokens: estimateTokens(options.text), room: Math.floor(plan.left.message.room / CHARS_PER_TOKEN) } : null;
+}
 
 /** One visible line per thing the model does not receive: [Italian, English]. */
 export function leftLines(left: ContextLeft, contextTokens: number): [string, string][] {
   const lines: [string, string][] = [];
   const n = (value: number, lang: string) => value.toLocaleString(lang);
+  if (left.message) {
+    const tokens = estimateTokens("x".repeat(left.message.chars));
+    const room = Math.floor(left.message.room / CHARS_PER_TOKEN);
+    lines.push([
+      `Il messaggio scritto è più lungo del contesto del modello: circa ${n(tokens, "it")} token, mentre ce ne stanno ${n(room, "it")} (stima). Il modello non può riceverlo per intero: lo taglia o lo rifiuta.`,
+      `The written message is longer than the model's context: about ${n(tokens, "en")} tokens, where ${n(room, "en")} fit (estimate). The model cannot receive it whole: it cuts or refuses it.`,
+    ]);
+  }
   for (const doc of left.docs) {
     const pct = Math.floor((doc.included / Math.max(1, doc.total)) * 100);
     if (doc.included === 0) lines.push([`«${doc.name}»: non entra nel contesto, il modello non lo riceve.`, `"${doc.name}": it does not fit in the context, the model does not receive it.`]);
@@ -145,6 +171,8 @@ export function leftLines(left: ContextLeft, contextTokens: number): [string, st
     }
   }
   if (left.olderMessages > 0) lines.push([`I ${n(left.olderMessages, "it")} messaggi più vecchi di questa conversazione non vengono inviati al modello.`, `The ${n(left.olderMessages, "en")} oldest messages of this conversation are not sent to the model.`]);
-  if (lines.length) lines.push([`Contesto impostato: ${n(contextTokens, "it")} token (stima). Puoi aumentarlo nella pagina Inferenza, usare un file più corto o iniziare una nuova chat.`, `Context set: ${n(contextTokens, "en")} tokens (estimate). You can raise it on the Inference page, use a shorter file or start a new chat.`]);
+  if (lines.length) lines.push(left.message
+    ? [`Contesto impostato: ${n(contextTokens, "it")} token (stima). Accorcia il messaggio, aumenta il contesto nella pagina Inferenza, oppure allega il testo come file: così vedi quanta parte entra.`, `Context set: ${n(contextTokens, "en")} tokens (estimate). Shorten the message, raise the context on the Inference page, or attach the text as a file: then you see how much of it fits.`]
+    : [`Contesto impostato: ${n(contextTokens, "it")} token (stima). Puoi aumentarlo nella pagina Inferenza, usare un file più corto o iniziare una nuova chat.`, `Context set: ${n(contextTokens, "en")} tokens (estimate). You can raise it on the Inference page, use a shorter file or start a new chat.`]);
   return lines;
 }

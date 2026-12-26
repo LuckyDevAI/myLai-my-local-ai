@@ -4,7 +4,7 @@
  * stand-in local engine. What is checked is the path and its rules, not the quality of a model.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -22,7 +22,8 @@ const KEY = "guided-flow-key-0123456789abcdef";
 const ENGINE = "http://127.0.0.1:8000/v1";
 const realFetch = globalThis.fetch;
 let server: ChildProcess | null = null;
-let sent: { url: string; body: unknown; auth: string | null }[] = [];
+const JOBS = mkdtempSync(join(tmpdir(), "mylai-guided-"));
+let sent: { url: string; method: string; body: unknown; auth: string | null }[] = [];
 let engineCalls = 0;
 
 /** The engine is a stand-in (three numbered pairs per passage); everything else reaches the real service. */
@@ -36,7 +37,7 @@ const routedFetch = async (input: RequestInfo | URL, init: RequestInit = {}) => 
     return new Response(line, { headers: { "content-type": "text/event-stream" } });
   }
   const headers = (init.headers ?? {}) as Record<string, string>;
-  sent.push({ url, body: typeof init.body === "string" ? JSON.parse(init.body) : null, auth: headers["authorization"] ?? null });
+  sent.push({ url, method: init.method ?? "GET", body: typeof init.body === "string" ? JSON.parse(init.body) : null, auth: headers["authorization"] ?? null });
   const { signal: _signal, ...rest } = init;
   return realFetch(url, rest);
 };
@@ -44,7 +45,7 @@ const routedFetch = async (input: RequestInfo | URL, init: RequestInit = {}) => 
 beforeAll(async () => {
   if (!hasPython) return;
   const tests = resolve(__dirname, "../../trainer/tests");
-  server = spawn(PYTHON, [resolve(__dirname, "../../trainer/server.py"), "--port", String(PORT), "--jobs", mkdtempSync(join(tmpdir(), "mylai-guided-")), "--key-file", join(tmpdir(), "mylai-guided-unused.key")], {
+  server = spawn(PYTHON, [resolve(__dirname, "../../trainer/server.py"), "--port", String(PORT), "--jobs", JOBS, "--key-file", join(tmpdir(), "mylai-guided-unused.key")], {
     env: { ...process.env, MYLAI_TRAINER_KEY: KEY, MYLAI_TRAINER_WORKER: join(tests, "fake_worker.py"), MYLAI_TRAINER_COMPARE_WORKER: join(tests, "fake_compare_worker.py"), FAKE_STEP_SECONDS: "0.05" },
     stdio: "ignore",
   });
@@ -175,4 +176,66 @@ it("explains what is missing before any training, without a comparison button", 
   goTo(/Prima e dopo/);
   expect(screen.getByRole("alert").textContent).toContain("Prima addestra il modello");
   expect(screen.queryByRole("button", { name: "Avvia il confronto" })).toBeNull();
+});
+
+it.skipIf(!hasPython)("erases what the job left on the real service only after a confirmation, with or without the adapter", async () => {
+  await open("live");
+  goTo(/Addestra/);
+  // Local service: said plainly, without an alarm.
+  expect(screen.getByText(/Il servizio è su questo computer: gli esempi non escono in rete\. Restano salvati in chiaro nella cartella del servizio/)).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Dati rimasti sul servizio di addestramento" })).toBeNull(); // nothing sent yet
+  fireEvent.click(screen.getByRole("button", { name: "Avvia l'addestramento" }));
+  await screen.findByRole("button", { name: "Continua: prima e dopo" }, { timeout: 15000 });
+  const card = screen.getByRole("region", { name: "Dati rimasti sul servizio di addestramento" });
+  const job = /job ([0-9a-f]{16})/.exec(card.textContent ?? "")?.[1];
+  expect(job).toBeTruthy();
+  const dir = join(JOBS, job!);
+  expect(readFileSync(join(dir, "samples.jsonl"), "utf8")).toMatch(/Domanda \d+-\d\?/); // the examples, in clear text, on the service
+  expect(card.textContent).toMatch(/salvati in chiaro nella cartella del servizio/);
+
+  // Cancel: nothing is asked of the service.
+  fireEvent.click(within(card).getByRole("button", { name: "Elimina i dati dal servizio" }));
+  let dialog = await screen.findByRole("alertdialog");
+  expect(dialog.textContent).toMatch(/Scegli se tenere l'adattatore addestrato/);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Annulla" }));
+  expect(sent.some((c) => c.method === "DELETE")).toBe(false);
+  expect(existsSync(join(dir, "samples.jsonl"))).toBe(true);
+
+  // Delete the data, keep the adapter.
+  fireEvent.click(within(card).getByRole("button", { name: "Elimina i dati dal servizio" }));
+  dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Elimina i dati, tieni l'adattatore" }));
+  await waitFor(() => expect(readdirSync(dir).sort()).toEqual(["adapter", "config.json", "progress.json"]));
+  const kept = sent.find((c) => c.method === "DELETE");
+  expect(kept).toMatchObject({ url: `${BASE}/train/${job}/data`, auth: "Bearer " + KEY });
+  await within(card).findByText(/Sul servizio resta solo l'adattatore addestrato/);
+  // The adapter is still there: the comparison is still offered.
+  goTo(/Prima e dopo/);
+  expect(screen.getByRole("button", { name: "Avvia il confronto" })).toBeEnabled();
+
+  // Delete the adapter too: the folder goes, and the comparison says why it is no longer possible.
+  fireEvent.click(screen.getByRole("button", { name: "Elimina anche l'adattatore" }));
+  dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Elimina l'adattatore" }));
+  await waitFor(() => expect(existsSync(dir)).toBe(false));
+  expect(sent.filter((c) => c.method === "DELETE").at(-1)).toMatchObject({ url: `${BASE}/train/${job}`, auth: "Bearer " + KEY });
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Dati rimasti sul servizio di addestramento" })).toBeNull());
+  expect(screen.getByRole("alert").textContent).toMatch(/hai eliminato l'adattatore addestrato dal servizio/);
+  expect(screen.queryByRole("button", { name: "Avvia il confronto" })).toBeNull();
+}, 60000);
+
+it("warns, before training, that with a service on another computer the documents leave this one", async () => {
+  localStorage.setItem("mylai.train", JSON.stringify({ mode: "live", trainBase: "https://gpu.example.com", steps: 10, model: "qwen3-0.6b" }));
+  render(<I18nProvider><AppProvider><Harness /></AppProvider></I18nProvider>);
+  goTo(/Addestra/);
+  const warning = screen.getAllByRole("alert").find((el) => /su un altro computer/.test(el.textContent ?? ""));
+  expect(warning?.textContent).toMatch(/gli esempi \(testo tratto dai tuoi documenti\) escono da questo computer/);
+  expect(warning?.textContent).toMatch(/restano salvati in chiaro, leggibili da chi lo amministra, finché non li elimini/);
+  expect(screen.queryByText(/gli esempi non escono in rete/)).toBeNull();
+  // On this computer the same place says the opposite, and simulation says neither.
+  fireEvent.change(screen.getByLabelText("Indirizzo del servizio di addestramento"), { target: { value: "http://127.0.0.1:8090" } });
+  expect(screen.getByText(/Il servizio è su questo computer: gli esempi non escono in rete/)).toBeInTheDocument();
+  expect(screen.queryByText(/su un altro computer/)).toBeNull();
+  fireEvent.change(screen.getByLabelText("Indirizzo del servizio di addestramento"), { target: { value: "http://192.168.1.20:8090" } });
+  expect(screen.getAllByRole("alert").some((el) => /su un altro computer/.test(el.textContent ?? ""))).toBe(true);
 });

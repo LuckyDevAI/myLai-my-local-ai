@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld("mylai", {
   voice: { status: call("voice.status"), install: call("voice.install"), transcribe: call("voice.transcribe"), cancel: call("voice.cancel") },
   agents: { status: call("agents.status"), launchClaude: call("agents.launchClaude"), connectCline: call("agents.connectCline"), restoreCline: call("agents.restoreCline"), launchCline: call("agents.launchCline") },
   mcp: { list: call("mcp.list"), save: call("mcp.save"), remove: call("mcp.remove"), start: call("mcp.start"), stop: call("mcp.stop"), call: call("mcp.call"), cancelPending: call("mcp.cancelPending") },
+  chats: { status: call("chats.status"), list: call("chats.list"), put: call("chats.put"), remove: call("chats.remove"), purgeLegacy: call("chats.purgeLegacy"), removeUnreadable: call("chats.removeUnreadable"), resetKey: call("chats.resetKey") },
   updates: { get: call("updates.get"), check: call("updates.check"), download: call("updates.download"), install: call("updates.install") },
   onEvent: (listener) => {
     const handler = (_event, payload) => listener(payload);

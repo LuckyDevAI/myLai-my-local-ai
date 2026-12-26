@@ -130,4 +130,22 @@ describe("Training service key in the interface", () => {
     await expect(trainerRequest({ base: "http://trainer.example.com", method: "POST", path: "/compare", body: {}, key: KEY })).rejects.toThrow("insecure-key");
     expect(calls).toHaveLength(3);
   });
+
+  it("deletes only a job, a job's data or a comparison, with the key, and with no other method or path", async () => {
+    const calls = stubFetch();
+    for (const path of ["/train/job1", "/train/job1/data", "/compare/abc"]) await trainerRequest({ base: "http://127.0.0.1:8090", method: "DELETE", path, key: KEY });
+    expect(calls.map((c) => [c.init.method, c.url.replace("http://127.0.0.1:8090", ""), c.init.headers["authorization"]])).toEqual([
+      ["DELETE", "/train/job1", "Bearer " + KEY], ["DELETE", "/train/job1/data", "Bearer " + KEY], ["DELETE", "/compare/abc", "Bearer " + KEY],
+    ]);
+    for (const path of ["/train", "/compare", "/health", "/train/job1/stop", "/train/job1/data/x", "/compare/abc/data", "/train/../x", "/train/job1?keep=1", "/"]) {
+      await expect(trainerRequest({ base: "http://127.0.0.1:8090", method: "DELETE", path, key: KEY })).rejects.toThrow("invalid-path");
+    }
+    for (const method of ["PUT", "PATCH", "delete", "TRACE"]) {
+      await expect(trainerRequest({ base: "http://127.0.0.1:8090", method, path: "/train/job1", key: KEY })).rejects.toThrow("invalid-method");
+    }
+    // Reading or stopping cannot be turned into a deletion path.
+    await expect(trainerRequest({ base: "http://127.0.0.1:8090", method: "GET", path: "/train/job1/data", key: KEY })).rejects.toThrow("invalid-path");
+    await expect(trainerRequest({ base: "http://trainer.example.com", method: "DELETE", path: "/train/job1", key: KEY })).rejects.toThrow("insecure-key");
+    expect(calls).toHaveLength(3);
+  });
 });

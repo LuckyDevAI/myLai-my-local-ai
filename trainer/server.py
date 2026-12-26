@@ -12,6 +12,11 @@ on your own server.
     POST /compare           {"job": "<finished job id>", "questions": [...], "max_tokens": 256}  ->  {"id": "..."}
     GET  /compare/{id}      -> {"state", "done", "total", "device", "results": [{"question", "base", "tuned"}]}
     POST /compare/{id}/stop stops the comparison -> its status
+    DELETE /train/{id}      erases everything the job left on the service: examples, logs, checkpoints,
+                            its comparisons and the adapter -> {"id", "deleted": true, "adapter_kept": false}
+    DELETE /train/{id}/data the same, but keeps the adapter (with config.json and progress.json, which
+                            hold no text of the examples) -> {"id", "deleted": true, "adapter_kept": true}
+    DELETE /compare/{id}    erases one comparison (its questions and answers)
     GET  /health            -> {"ok": true}   (no key needed, reveals nothing else)
 
 A comparison loads the base model once, with the adapter the job trained, and answers every
@@ -26,6 +31,13 @@ Who may call it:
     that points its own domain at 127.0.0.1 (DNS rebinding) is refused with 403.
   * a request that carries an Origin header (a web page) is refused with 403 unless that exact
     origin was allowed with --allow-origin. No CORS header is sent otherwise.
+
+What stays on disk: the examples a job was given are kept in clear text in the job's folder
+(samples.jsonl), with the logs, the checkpoints, the adapter and the questions and answers of its
+comparisons, until they are deleted with the DELETE routes. A job or a comparison that is still
+running is not deleted (409): stop it first. The jobs folder and everything in it are created for
+this user only (0700 folders, 0600 files; on Windows the folder's own permissions apply), and the
+service refuses to start on a jobs folder that belongs to someone else.
 
 The Hugging Face token arrives in the `X-HF-Token` header, is handed to the training process
 through its environment and is never written to disk or to the logs. Neither is the service key.
@@ -42,6 +54,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import stat
 import subprocess
@@ -120,6 +133,26 @@ def normalize_origin(value):
     return origin
 
 
+def private_dir(path, create=True):
+    """A folder only this user can enter. Refuses one that belongs to someone else (a shared temp folder)."""
+    if create:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+    if os.name != "nt":
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise ValueError("the jobs folder must be a real folder, not a link: %s" % path)
+        if info.st_uid != os.getuid():
+            raise ValueError("the jobs folder belongs to another user: %s" % path)
+        if stat.S_IMODE(info.st_mode) != 0o700:
+            os.chmod(path, 0o700)          # was open to others: close it
+    return path
+
+
+def private_file(path):
+    """Open a new file for writing that only this user can read."""
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8")
+
+
 def worker_command(job_dir):
     """The process that trains. MYLAI_TRAINER_WORKER replaces it (used by the tests)."""
     worker = os.environ.get("MYLAI_TRAINER_WORKER") or os.path.join(HERE, "train_worker.py")
@@ -181,16 +214,16 @@ def start_job(config, samples, token):
         raise ValueError("config and a non-empty samples list are required")
     job_id = uuid.uuid4().hex[:16]
     job_dir = os.path.join(SETTINGS["jobs_dir"], job_id)
-    os.makedirs(job_dir)
-    with open(os.path.join(job_dir, "config.json"), "w", encoding="utf-8") as handle:
+    os.makedirs(job_dir, mode=0o700)
+    with private_file(os.path.join(job_dir, "config.json")) as handle:
         json.dump(config, handle)
-    with open(os.path.join(job_dir, "samples.jsonl"), "w", encoding="utf-8") as handle:
+    with private_file(os.path.join(job_dir, "samples.jsonl")) as handle:
         for sample in samples:
             handle.write(json.dumps(sample, ensure_ascii=False) + "\n")
     env = dict(os.environ)
     if token:
         env["HF_TOKEN"] = token          # environment only: never on disk, never logged
-    log = open(os.path.join(job_dir, "worker.log"), "w", encoding="utf-8")
+    log = private_file(os.path.join(job_dir, "worker.log"))
     kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     process = subprocess.Popen(worker_command(job_dir), env=env, stdout=log, stderr=subprocess.STDOUT, cwd=job_dir, **kwargs)
     job = {"id": job_id, "dir": job_dir, "process": process, "state": "running", "started": time.time(),
@@ -264,13 +297,13 @@ def start_compare(body, token):
         raise Refused(409, "a training or a comparison is running: wait for it to end")
     compare_id = uuid.uuid4().hex[:16]
     compare_dir = os.path.join(job_dir, "compare-" + compare_id)
-    os.makedirs(compare_dir)
-    with open(os.path.join(compare_dir, "request.json"), "w", encoding="utf-8") as handle:
+    os.makedirs(compare_dir, mode=0o700)
+    with private_file(os.path.join(compare_dir, "request.json")) as handle:
         json.dump({"questions": [q.strip() for q in questions], "max_tokens": max_tokens}, handle, ensure_ascii=False)
     env = dict(os.environ)
     if token:
         env["HF_TOKEN"] = token          # environment only: never on disk, never logged
-    log = open(os.path.join(compare_dir, "worker.log"), "w", encoding="utf-8")
+    log = private_file(os.path.join(compare_dir, "worker.log"))
     kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     process = subprocess.Popen(compare_command(job_dir, compare_dir), env=env, stdout=log, stderr=subprocess.STDOUT, cwd=compare_dir, **kwargs)
     compare = {"id": compare_id, "kind": "compare", "dir": compare_dir, "process": process, "state": "running",
@@ -303,6 +336,88 @@ def compare_status(compare):
     }
 
 
+# What "delete the data, keep the adapter" leaves: the weights, and two small files without any text of the examples.
+KEPT_WITH_ADAPTER = ("adapter", "config.json", "progress.json")
+
+
+def alive(item):
+    return item["process"].poll() is None
+
+
+def forget(item):
+    try:
+        item["log"].close()
+    except OSError:
+        pass
+
+
+def remove_path(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    else:
+        os.remove(path)
+
+
+def delete_job(job_id, keep_adapter):
+    """Erase what a job left on disk. Works after a restart too: the folder is what counts."""
+    if not re.fullmatch(ID, job_id):
+        raise Refused(404, "job not found")
+    job_dir = os.path.join(SETTINGS["jobs_dir"], job_id)
+    if os.path.islink(job_dir) or not os.path.isdir(job_dir):
+        raise Refused(404, "job not found")
+    with LOCK:
+        job = JOBS.get(job_id)
+        compares = [c for c in COMPARES.values() if os.path.dirname(c["dir"]) == job_dir]
+    if job and alive(job):
+        raise Refused(409, "the job is still training: stop it first")
+    if any(alive(c) for c in compares):
+        raise Refused(409, "a comparison of this job is running: stop it first")
+    for item in ([job] if job else []) + compares:
+        forget(item)
+    kept = bool(keep_adapter) and os.path.isdir(os.path.join(job_dir, "adapter"))
+    try:
+        if kept:
+            for name in os.listdir(job_dir):
+                if name not in KEPT_WITH_ADAPTER:
+                    remove_path(os.path.join(job_dir, name))
+        else:
+            shutil.rmtree(job_dir)
+    except OSError as error:
+        raise Refused(500, "could not delete every file: %s" % error.strerror)
+    with LOCK:
+        JOBS.pop(job_id, None)
+        for compare in compares:
+            COMPARES.pop(compare["id"], None)
+    return {"id": job_id, "deleted": True, "adapter_kept": kept}
+
+
+def delete_compare(compare_id):
+    """Erase one comparison: its questions, its answers and its log."""
+    if not re.fullmatch(ID, compare_id):
+        raise Refused(404, "comparison not found")
+    with LOCK:
+        compare = COMPARES.get(compare_id)
+    if compare and alive(compare):
+        raise Refused(409, "the comparison is still running: stop it first")
+    found = [compare["dir"]] if compare else []
+    if not found:            # after a restart: look for its folder inside the jobs
+        for job_id in os.listdir(SETTINGS["jobs_dir"]):
+            path = os.path.join(SETTINGS["jobs_dir"], job_id, "compare-" + compare_id)
+            if re.fullmatch(ID, job_id) and os.path.isdir(path) and not os.path.islink(path):
+                found.append(path)
+    if not found or not os.path.isdir(found[0]):
+        raise Refused(404, "comparison not found")
+    if compare:
+        forget(compare)
+    try:
+        shutil.rmtree(found[0])
+    except OSError as error:
+        raise Refused(500, "could not delete every file: %s" % error.strerror)
+    with LOCK:
+        COMPARES.pop(compare_id, None)
+    return {"id": compare_id, "deleted": True}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "myLaiTrainer/1"
 
@@ -323,7 +438,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origin.strip())
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Headers", "authorization, content-type, x-hf-token")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
             self.send_header("Access-Control-Max-Age", "600")
         self.end_headers()
         if self.command != "HEAD":
@@ -380,6 +495,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "not found"})
         self._send(200, job_status(job))
 
+    def do_DELETE(self):
+        if not self._allowed(needs_key=True):
+            return
+        try:
+            match = re.fullmatch(r"/train/([A-Za-z0-9_-]+)(/data)?", self.path)
+            if match:
+                return self._send(200, delete_job(match.group(1), keep_adapter=bool(match.group(2))))
+            match = re.fullmatch(r"/compare/([A-Za-z0-9_-]+)", self.path)
+            if match:
+                return self._send(200, delete_compare(match.group(1)))
+        except Refused as error:
+            return self._send(error.status, {"error": str(error)})
+        self._send(404, {"error": "not found"})
+
     def do_POST(self):
         if not self._allowed(needs_key=True):
             return
@@ -434,16 +563,20 @@ def main(argv=None):
                 raise ValueError("not a host name or address: %r" % name)
             hosts.add(parsed)
         key, source = load_key(args.key_file)
-    except ValueError as error:
+        # Everything the service and its workers write from here on is for this user only.
+        if os.name != "nt":
+            os.umask(0o077)
+        jobs_dir = private_dir(os.path.abspath(args.jobs))
+    except (ValueError, OSError) as error:
         parser.error(str(error))
-    SETTINGS.update(jobs_dir=os.path.abspath(args.jobs), key=key, hosts=hosts, origins=origins)
-    os.makedirs(SETTINGS["jobs_dir"], exist_ok=True)
+    SETTINGS.update(jobs_dir=jobs_dir, key=key, hosts=hosts, origins=origins)
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)
     print("myLai training service on http://%s:%d  (jobs in %s)" % (args.host, args.port, SETTINGS["jobs_dir"]), flush=True)
     if source == "env":
         print("Service key: taken from MYLAI_TRAINER_KEY.", flush=True)
     else:
         print("Service key (%s %s):\n\n    %s\n\nPaste it in myLai > Train > Service key." % ("saved in" if source == "generated" else "read from", args.key_file, key), flush=True)
+    print("Examples, logs, adapters and comparisons stay in the jobs folder, in clear text and readable only by this user, until they are deleted (myLai > Train, or DELETE /train/{id}).", flush=True)
     print("Accepted Host names: %s" % ", ".join(sorted(hosts)), flush=True)
     print("Allowed browser origins: %s" % (", ".join(sorted(origins)) or "none"), flush=True)
     if args.host not in LOOPBACK_HOSTS:

@@ -17,6 +17,8 @@ export interface AgentsStatus {
   cline: { installed: boolean; file: string; exists: boolean; supported: boolean; connected: boolean; model: string | null; backup: boolean; restore: { existed: boolean; savedAt: string | null } | null };
   terminal: boolean;
 }
+/** How saved chats are protected. `files`: encrypted chat files on disk, readable or not. */
+export interface ChatProtection { mode: "encrypted" | "unavailable" | "locked"; reason: "no-keychain" | "basic-text" | "key-unreadable" | null; files: number }
 export type DesktopEvent = { scope: string; [key: string]: unknown };
 
 export interface DesktopBridge {
@@ -51,6 +53,17 @@ export interface DesktopBridge {
     stop(id: string): Promise<boolean>;
     call(request: { id: string; tool: string; args: Record<string, unknown> }): Promise<McpCallResult>;
     cancelPending(): Promise<void>;
+  };
+  /** Saved chats: encrypted by the desktop app with a key kept by the system keychain. The key never reaches the interface. */
+  chats: {
+    status(): Promise<ChatProtection>;
+    list(): Promise<ChatProtection & { conversations: unknown[]; unreadable: number }>;
+    put(conversation: unknown): Promise<boolean>;
+    remove(ids: string[]): Promise<number>;
+    purgeLegacy(): Promise<boolean>;
+    /** Both ask the user in a window of the desktop app. -1: the user said no. */
+    removeUnreadable(): Promise<number>;
+    resetKey(): Promise<ChatProtection>;
   };
   updates: { get(): Promise<UpdateState>; check(): Promise<UpdateState>; download(): Promise<UpdateState>; install(): Promise<void> };
   onEvent(listener: (event: DesktopEvent) => void): () => void;

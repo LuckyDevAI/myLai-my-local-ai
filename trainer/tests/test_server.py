@@ -221,6 +221,142 @@ def check_compare(jobs, key, finished, stopped, secret):
     call("POST", "/train/%s/stop" % training, key=key)
 
 
+def test_delete_and_permissions(work, env):
+    """Job data and comparisons can be erased (key, Host and Origin as everywhere), with or without the
+    adapter, also after a restart; nothing running is deleted; folders and files are for this user only."""
+    key = "delete-key-0123456789-abcdef"
+    port = PORT + 4
+    jobs = os.path.join(work, "jobs-delete")
+    os.makedirs(jobs, mode=0o755)
+    if os.name != "nt":
+        os.chmod(jobs, 0o755)                      # an existing folder open to others
+    args = ["--port", str(port), "--jobs", jobs, "--key-file", os.path.join(work, "unused.key"), "--allow-origin", ALLOWED_ORIGIN]
+    env = dict(env, MYLAI_TRAINER_KEY=key)
+    secret_text = "PRIVATE-EXAMPLE-TEXT-4471"
+
+    def run_job(steps):
+        job = call("POST", "/train", {"config": {"steps": steps}, "samples": [{"prompt": secret_text, "completion": secret_text}]}, key=key, port=port)[1]["id"]
+        return job
+
+    def wait(path, states=("done",)):
+        for _ in range(80):
+            result = call("GET", path, key=key, port=port)[1]
+            if result["state"] in states:
+                return result
+            time.sleep(0.2)
+        raise AssertionError("did not finish: " + path)
+
+    def compare(job):
+        cid = call("POST", "/compare", {"job": job, "questions": [secret_text]}, key=key, port=port)[1]["id"]
+        wait("/compare/" + cid)
+        return cid
+
+    def holds_secret(folder):
+        for root, _dirs, files in os.walk(folder):
+            for name in files:
+                if secret_text in open(os.path.join(root, name), errors="ignore").read():
+                    return True
+        return False
+
+    server = start(args, env, subprocess.DEVNULL, subprocess.DEVNULL)
+    try:
+        wait_ready(port)
+        # --- permissions: the jobs folder was closed, every folder and file under it is private
+        first = run_job(2)
+        wait("/train/" + first)
+        first_compare = compare(first)
+        if os.name != "nt":
+            assert stat.S_IMODE(os.stat(jobs).st_mode) == 0o700, "the jobs folder stayed open to others"
+            for root, dirs, files in os.walk(jobs):
+                for name in dirs:
+                    assert stat.S_IMODE(os.stat(os.path.join(root, name)).st_mode) & 0o077 == 0, "folder open to others: " + name
+                for name in files:
+                    assert stat.S_IMODE(os.stat(os.path.join(root, name)).st_mode) & 0o077 == 0, "file readable by others: " + name
+        assert holds_secret(os.path.join(jobs, first)), "the test expects the examples on disk before deletion"
+
+        # --- the DELETE routes are protected like every other route, and a refused request deletes nothing
+        for path in ("/train/" + first, "/train/%s/data" % first, "/compare/" + first_compare):
+            assert call("DELETE", path, port=port)[0] == 401, path
+            assert call("DELETE", path, headers={"Authorization": "Bearer " + "x" * len(key)}, port=port)[0] == 401, path
+            assert call("DELETE", path, headers={"Origin": "https://evil.example"}, key=key, port=port)[0] == 403, path
+            assert call("DELETE", path, headers={"Host": "evil.example"}, key=key, port=port)[0] == 403, path
+        status, _, headers = call("OPTIONS", "/train/" + first, headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "DELETE"}, port=port)
+        assert status == 403 and "access-control-allow-origin" not in headers
+        status, _, headers = call("OPTIONS", "/train/" + first, headers={"Origin": ALLOWED_ORIGIN, "Access-Control-Request-Method": "DELETE"}, port=port)
+        assert status == 200 and "DELETE" in headers.get("access-control-allow-methods", ""), headers
+        assert os.path.isfile(os.path.join(jobs, first, "samples.jsonl")) and os.path.isdir(os.path.join(jobs, first, "compare-" + first_compare))
+
+        # --- names that are not ids, and ids that do not exist
+        for path in ("/train/nope", "/train/nope/data", "/compare/nope", "/train/..", "/train/%2e%2e", "/train/" + first + "/samples.jsonl", "/health", "/train"):
+            assert call("DELETE", path, key=key, port=port)[0] == 404, path
+        assert sorted(os.listdir(jobs)) == [first]
+
+        # --- one comparison: its questions and answers go, the job stays
+        assert call("DELETE", "/compare/" + first_compare, key=key, port=port) [1] == {"id": first_compare, "deleted": True}
+        assert not os.path.exists(os.path.join(jobs, first, "compare-" + first_compare))
+        assert call("GET", "/compare/" + first_compare, key=key, port=port)[0] == 404
+        assert call("DELETE", "/compare/" + first_compare, key=key, port=port)[0] == 404
+        assert os.path.isfile(os.path.join(jobs, first, "samples.jsonl"))
+
+        # --- the data, keeping the adapter: no text of the examples is left, and the adapter still compares
+        second_compare = compare(first)
+        assert call("DELETE", "/train/%s/data" % first, key=key, port=port)[1] == {"id": first, "deleted": True, "adapter_kept": True}
+        assert sorted(os.listdir(os.path.join(jobs, first))) == ["adapter", "config.json", "progress.json"], os.listdir(os.path.join(jobs, first))
+        assert not holds_secret(os.path.join(jobs, first)), "text of the examples left after deletion"
+        assert call("GET", "/compare/" + second_compare, key=key, port=port)[0] == 404
+        assert call("GET", "/train/" + first, key=key, port=port)[0] == 404
+        third_compare = compare(first)                                  # the kept adapter is still usable
+        assert holds_secret(os.path.join(jobs, first))                  # (a new comparison writes its question again)
+
+        # --- everything, adapter included
+        assert call("DELETE", "/train/" + first, key=key, port=port)[1] == {"id": first, "deleted": True, "adapter_kept": False}
+        assert not os.path.exists(os.path.join(jobs, first))
+        assert call("GET", "/compare/" + third_compare, key=key, port=port)[0] == 404
+        assert call("POST", "/compare", {"job": first, "questions": ["x"]}, key=key, port=port)[0] == 404
+        assert call("DELETE", "/train/" + first, key=key, port=port)[0] == 404
+
+        # --- nothing that is running is deleted
+        slow = run_job(200)
+        time.sleep(0.8)
+        for path in ("/train/" + slow, "/train/%s/data" % slow):
+            assert call("DELETE", path, key=key, port=port)[0] == 409, path
+        assert os.path.isfile(os.path.join(jobs, slow, "samples.jsonl"))
+        assert call("POST", "/train/%s/stop" % slow, key=key, port=port)[1]["state"] == "stopped"
+        # A stopped job left no adapter: asking to keep it deletes everything and says so.
+        assert call("DELETE", "/train/%s/data" % slow, key=key, port=port)[1] == {"id": slow, "deleted": True, "adapter_kept": False}
+        assert not os.path.exists(os.path.join(jobs, slow))
+        done = run_job(2)
+        wait("/train/" + done)
+        env_slow = call("POST", "/compare", {"job": done, "questions": ["q%d" % i for i in range(20)]}, key=key, port=port)[1]["id"]
+        assert call("DELETE", "/compare/" + env_slow, key=key, port=port)[0] == 409
+        assert call("DELETE", "/train/" + done, key=key, port=port)[0] == 409
+        call("POST", "/compare/%s/stop" % env_slow, key=key, port=port)
+        kept = run_job(2)
+        wait("/train/" + kept)
+        kept_compare = compare(kept)
+    finally:
+        stop(server)
+
+    # --- after a restart the service remembers nothing, but the folders can still be erased
+    server = start(args, env, subprocess.DEVNULL, subprocess.DEVNULL)
+    try:
+        wait_ready(port)
+        assert call("DELETE", "/compare/" + kept_compare, key=key, port=port)[1] == {"id": kept_compare, "deleted": True}
+        assert not os.path.exists(os.path.join(jobs, kept, "compare-" + kept_compare))
+        assert call("DELETE", "/train/" + kept, key=key, port=port)[1]["deleted"] is True
+        assert call("DELETE", "/train/" + done, key=key, port=port)[1]["deleted"] is True
+        assert os.listdir(jobs) == [], os.listdir(jobs)
+    finally:
+        stop(server)
+
+    # --- a jobs folder that is a link (someone else could have prepared it in a shared temp folder) is refused
+    if os.name != "nt":
+        link = os.path.join(work, "jobs-link")
+        os.symlink(jobs, link)
+        refused = subprocess.run([sys.executable, SERVER, "--port", str(port), "--jobs", link, "--key-file", os.path.join(work, "unused.key")], env=env, capture_output=True, timeout=20)
+        assert refused.returncode != 0 and b"not a link" in refused.stderr, refused.stderr
+
+
 def test_compare_after_restart(work, env):
     """A finished job can be compared after the service restarts: its adapter is on disk."""
     key = "restart-key-0123456789-abcdef"
@@ -286,6 +422,9 @@ def main():
     test_generated_key(work, env)
     test_env_key_and_options(work, env)
     test_compare_after_restart(work, env)
+    test_delete_and_permissions(work, env)
+    print("ok: job data and comparisons are erased only with the key (401), from an allowed origin and Host (403), "
+          "never while running (409), with or without the adapter, also after a restart; folders and files are private")
     print("ok: /compare needs the key (401), refuses foreign origin and Host (403), unknown or unfinished jobs, "
           "runs one at a time, really stops, and works after a restart")
     print("ok: key required (401), foreign origin and Host refused (403), /health reveals nothing, "

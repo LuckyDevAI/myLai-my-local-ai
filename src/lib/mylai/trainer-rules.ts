@@ -25,3 +25,16 @@ export const canSendToken = (base: string) => {
 
 /** The training service key follows the same rule as the token. */
 export const canSendKey = canSendToken;
+
+/**
+ * Is the training service on another computer? Then the examples (text taken from the user's
+ * documents) and the comparison questions leave this computer. An address that cannot be read
+ * counts as remote: better one warning too many.
+ */
+export function isRemoteTrainer(base: string): boolean {
+  try {
+    return !LOOPBACK.has(new URL(base.trim()).hostname);
+  } catch {
+    return true;
+  }
+}

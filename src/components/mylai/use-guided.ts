@@ -29,6 +29,8 @@ export interface GuidedDeps {
   training: boolean;
   tState: "idle" | "running" | "done" | "stopped" | "error";
   doneJob: DoneJob | null;
+  /** True when the user erased the trained adapter of the last job from the service. */
+  adapterDeleted: boolean;
   /** False when the last run was started from Configure with a dataset file: then it is not this path's run. */
   guidedRun: boolean;
   memoryKey: string | null;
@@ -145,7 +147,7 @@ export function useGuided(deps: GuidedDeps) {
     return ok;
   }, []);
 
-  const runState = run && deps.guidedRun ? { mode: run.mode, state: deps.tState, jobId: deps.doneJob?.id ?? null } : null;
+  const runState = run && deps.guidedRun ? { mode: run.mode, state: deps.tState, jobId: deps.doneJob?.id ?? null, adapterDeleted: deps.adapterDeleted } : null;
   const block = compareBlock(runState);
   const typedLines = useMemo(() => typed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean), [typed]);
   const plan = useMemo(() => comparisonQuestions(examples, typedLines, run?.trained ?? trainedPrompts(examples)), [examples, typedLines, run]);

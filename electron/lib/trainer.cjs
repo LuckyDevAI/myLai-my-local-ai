@@ -19,7 +19,10 @@ function checkBase(base) {
 async function trainerRequest({ base, method = "GET", path = "/", body, token, key }) {
   const checked = checkBase(base);
   if (!checked.ok) throw new Error("invalid-url");
-  if (!/^\/(train|compare)(\/[A-Za-z0-9_-]+(\/stop)?)?$/.test(path) && path !== "/health") throw new Error("invalid-path");
+  if (!["GET", "POST", "DELETE"].includes(method)) throw new Error("invalid-method");
+  // DELETE erases a job's files on the service: only /train/{id}, /train/{id}/data (keeps the adapter) and /compare/{id}.
+  const allowed = method === "DELETE" ? /^\/(train\/[A-Za-z0-9_-]+(\/data)?|compare\/[A-Za-z0-9_-]+)$/ : /^\/(train|compare)(\/[A-Za-z0-9_-]+(\/stop)?)?$/;
+  if (!allowed.test(path) && !(path === "/health" && method === "GET")) throw new Error("invalid-path");
   if (path === "/health") key = null;
   if (key && !checked.secure) throw new Error("insecure-key");
   if (token && !checked.secure) throw new Error("insecure-token");

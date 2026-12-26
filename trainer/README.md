@@ -76,11 +76,31 @@ Every call below needs `Authorization: Bearer <key>`.
 | `POST /compare` | `{ "job": "<id of a finished job>", "questions": ["..."], "max_tokens": 256 }` → `{ "id": "..." }`. 1 to 20 questions, each up to 4,000 characters; `max_tokens` 1 to 1,024. |
 | `GET /compare/{id}` | `{ state, done, total, device, results: [{ question, base, tuned }] }`, state: `running`, `done`, `stopped`, `error` |
 | `POST /compare/{id}/stop` | Terminates the comparison process and returns the status with the answers so far |
+| `DELETE /train/{id}` | Erases everything the job left: examples, logs, checkpoints, its comparisons and the adapter → `{ id, deleted: true, adapter_kept: false }` |
+| `DELETE /train/{id}/data` | The same, but keeps the adapter (with `config.json` and `progress.json`, which hold no text of the examples) → `adapter_kept: true`, or `false` when the job had left none |
+| `DELETE /compare/{id}` | Erases one comparison: its questions, its answers and its log |
 | `GET /health` | `{ "ok": true }`, without a key. It reveals nothing else. |
 
 Errors: `401` key missing or wrong, `403` Host or Origin not allowed, `404` unknown job,
 `400` / `413` bad or too large body, `409` for a comparison asked while a training or another
-comparison is running, or for a job that left no adapter (stopped or failed).
+comparison is running, for a job that left no adapter (stopped or failed), or for a deletion
+asked while that job or one of its comparisons is still running (stop it first).
+
+## What stays on disk, and how to erase it
+
+The examples sent with `POST /train` are saved **in clear text** in `<jobs>/<id>/samples.jsonl`,
+beside the logs, the checkpoints, the adapter and, for each comparison, its questions and
+answers. They stay there until they are deleted: from myLai (Train → "Delete the data from the
+service", which asks whether to keep the adapter) or with the `DELETE` routes above, which also
+work after a restart of the service. Deleting removes the files; it does not overwrite the disk.
+A kept adapter can still reproduce sentences of the examples it was trained on.
+
+The jobs folder and everything in it are created for the current user only (`0700` folders,
+`0600` files); the service closes a jobs folder that was open to others, and refuses to start
+when the folder is a link or belongs to another user (the default is inside the system's
+temporary folder, which other users can write to). On Windows these modes do not apply: the
+folder is protected by the permissions of the place you choose with `--jobs`. With the service
+on another computer, the examples travel to it and whoever runs it can read them.
 
 Each job runs in its own process, so Stop really ends the work and frees the GPU. The adapter
 is saved in `<jobs>/<id>/adapter`. The token is passed to that process through its environment
@@ -106,11 +126,13 @@ Choosing the questions is the caller's job: myLai sends only questions that were
 training samples.
 
 Test: `python tests/test_server.py` (key, Host, Origin, stop, secrets never stored or logged,
-and the same for `/compare`, with stand-in workers: no GPU needed).
+the same for `/compare` and the `DELETE` routes, private folders, with stand-in workers: no GPU needed).
 
 ## Changes in 0.2.0
 
 - New `/compare` routes, behind the same key, Host and Origin checks.
+- New `DELETE` routes for a job's data, with or without the adapter, and for one comparison,
+  behind the same checks; job folders and files are private to the user.
 - Training fix: the loss now ignores only padding. Before, every token equal to the pad token
   was ignored, and many models pad with their end-of-turn token: they never learned to stop and
   repeated themselves until the length limit.

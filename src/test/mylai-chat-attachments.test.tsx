@@ -6,6 +6,12 @@ import { ChatView } from "@/components/mylai/views/ChatView";
 import { I18nProvider } from "@/lib/i18n";
 import * as fx from "./fixtures-documents";
 
+// Chats are saved by the desktop app's encrypted store (the real one, over a temporary folder).
+vi.mock("@/lib/mylai/conversations", async (original) => {
+  const real = await original<typeof import("@/lib/mylai/conversations")>();
+  const { ChatVault, chatsBridge, keychain, tempDir } = await import("./helpers-chat-vault");
+  return { ...real, conversationStorage: () => real.conversationStorage(chatsBridge(new ChatVault({ dir: tempDir(), safeStorage: keychain() }))) };
+});
 vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a> }));
 vi.mock("@/components/mylai/VoiceInput", () => ({ VoiceInput: () => null }));
 vi.mock("@/lib/mylai/pdf-loader", () => ({ loadPdfJs: () => import("pdfjs-dist/legacy/build/pdf.mjs") }));

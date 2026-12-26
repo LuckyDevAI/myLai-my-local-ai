@@ -16,6 +16,7 @@ const { AppUpdates } = require("./lib/updates.cjs");
 const { LocalVoice } = require("./lib/voice.cjs");
 const agents = require("./lib/agents.cjs");
 const { McpManager } = require("./lib/mcp.cjs");
+const { ChatVault } = require("./lib/chat-vault.cjs");
 
 // ---------------------------------------------------------------- the interface, served locally
 const PORT = 20000 + ([...app.getName()].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 0) % 12000);
@@ -83,7 +84,7 @@ const server = http.createServer(async (req, res) => {
 
 // ---------------------------------------------------------------- state
 let win = null;
-let settings, vault, keyVault, runtime, updates, voice, mcp;
+let settings, vault, keyVault, runtime, updates, voice, mcp, chats;
 // Language of the confirmations myLai itself shows: Italian when the interface is in Italian, English otherwise.
 let uiLang = "en";
 const T = (it, en) => (uiLang === "it" ? it : en);
@@ -348,6 +349,32 @@ const handlers = {
     const { base, method, path: route, body } = request || {};
     return trainerRequest({ base, method, path: route, body, key: await keyVault.read(), token: request && request.withToken ? await vault.read() : null });
   },
+  // ---- saved conversations: encrypted here, with a key the interface never receives.
+  "chats.status": () => chats.status(),
+  "chats.list": () => chats.list(),
+  "chats.put": (conversation) => chats.put(conversation),
+  "chats.remove": (ids) => chats.remove(ids),
+  // After the move to encrypted files: erase what the interface's own database kept in clear text.
+  "chats.purgeLegacy": async () => {
+    await win.webContents.session.clearStorageData({ origin: ORIGIN, storages: ["indexdb"] });
+    return true;
+  },
+  "chats.removeUnreadable": async () => {
+    const allowed = await ask({
+      message: T("Eliminare le chat che non si possono più leggere?", "Delete the chats that can no longer be read?"),
+      detail: T("Sono cifrate con una chiave che non è più disponibile, oppure sono danneggiate. Una volta eliminate non si potranno recuperare, nemmeno se la chiave tornasse disponibile.", "They are encrypted with a key that is no longer available, or they are damaged. Once deleted they cannot be recovered, not even if the key became available again."),
+      yes: T("Elimina", "Delete"), no: T("Annulla", "Cancel"),
+    });
+    return allowed ? chats.removeUnreadable() : -1;
+  },
+  "chats.resetKey": async () => {
+    const allowed = await ask({
+      message: T("Usare una nuova chiave per le chat?", "Use a new key for the chats?"),
+      detail: T("La chiave attuale non si può leggere dal portachiavi di sistema. Con una nuova chiave potrai salvare di nuovo le chat, ma quelle già salvate resteranno illeggibili finché la vecchia chiave non torna disponibile. I file delle vecchie chat e della vecchia chiave non vengono eliminati.", "The current key cannot be read from the system keychain. With a new key you can save chats again, but the ones already saved stay unreadable until the old key is available again. The files of the old chats and of the old key are not deleted."),
+      yes: T("Usa una nuova chiave", "Use a new key"), no: T("Annulla", "Cancel"),
+    });
+    return allowed ? chats.resetKey() : chats.status();
+  },
   "updates.get": () => updates.get(),
   "updates.check": () => updates.check(),
   "updates.download": () => updates.download(),
@@ -428,6 +455,7 @@ app.whenReady().then(() => {
   settings = new Settings(app.getPath("userData"));
   vault = new TokenVault(app.getPath("userData"), safeStorage);
   keyVault = new TokenVault(app.getPath("userData"), safeStorage, "trainer-key.bin");
+  chats = new ChatVault({ dir: app.getPath("userData"), safeStorage });
   mcp = new McpManager({ dir: app.getPath("userData"), vault: new TokenVault(app.getPath("userData"), safeStorage, "mcp-secrets.bin"), confirm: confirmMcp, onEvent: send });
   const voiceDir = path.join(app.getPath("userData"), "voice");
   fs.mkdirSync(voiceDir, { recursive: true });

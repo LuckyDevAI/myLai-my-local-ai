@@ -4,7 +4,8 @@ import { useI18n } from "@/lib/i18n";
 import { TRAIN_MODELS } from "@/lib/mylai/catalog";
 import { downloadText, fmtInt } from "@/lib/mylai/format";
 import { GUIDED_LIMITS, compareBlockText, examplesToJsonl, isUsable, trainingSamples, type Example } from "@/lib/mylai/guided";
-import { canSendKey, canSendToken } from "@/lib/mylai/trainer-rules";
+import { canSendKey, canSendToken, isRemoteTrainer } from "@/lib/mylai/trainer-rules";
+import { ServiceData } from "../ServiceData";
 import { useApp } from "../store";
 import { Seg, Sel } from "../ui";
 
@@ -162,6 +163,9 @@ export function GuidedView({ onConfigure }: { onConfigure: () => void }) {
           {sim
             ? <div className="warnbox mt-3">{L("In simulazione nessun peso viene addestrato: vedrai solo una curva indicativa e al passo 4 non ci sarà alcun confronto. Per addestrare davvero serve il servizio di addestramento su un computer con GPU.", "In simulation no weights are trained: you will only see an indicative curve and step 4 will show no comparison. Real training needs the training service on a computer with a GPU.")}</div>
             : <p className="mt-3 text-xs text-muted-foreground">{L("Chiave del servizio: ", "Service key: ")}<b>{app.keySet ? L("impostata", "set") : L("non impostata", "not set")}</b> · {L("Token HF: ", "HF token: ")}<b>{app.tokenSet ? L("impostato", "set") : L("non impostato", "not set")}</b></p>}
+          {!sim ? (isRemoteTrainer(tc.trainBase)
+            ? <div className="warnbox mt-3" role="alert">{L("Il servizio di addestramento è su un altro computer: avviando, gli esempi (testo tratto dai tuoi documenti) escono da questo computer, e così le domande del confronto. Sul servizio restano salvati in chiaro, leggibili da chi lo amministra, finché non li elimini con il pulsante «Elimina i dati dal servizio» che compare dopo l'avvio. Se i documenti sono riservati, usa il servizio su questo computer.", "The training service is on another computer: when you start, the examples (text taken from your documents) leave this computer, and so do the comparison questions. On the service they stay saved in clear text, readable by whoever runs it, until you delete them with the \"Delete the data from the service\" button that appears after the start. If the documents are confidential, use the service on this computer.")}</div>
+            : <p className="mt-3 text-xs text-muted-foreground">{L("Il servizio è su questo computer: gli esempi non escono in rete. Restano salvati in chiaro nella cartella del servizio, leggibile solo dal tuo utente, finché non li elimini con il pulsante che compare dopo l'avvio.", "The service is on this computer: the examples do not go over the network. They stay saved in clear text in the service's folder, readable only by your user, until you delete them with the button that appears after the start.")}</p>) : null}
           {secretBlocked ? <div className="warnbox mt-3">{L("Questo indirizzo non è cifrato: chiave e token non verranno inviati e l'avvio è bloccato. Usa https, oppure il servizio su questo computer.", "This address is not encrypted: the key and the token will not be sent and the start is blocked. Use https, or the service on this computer.")}</div> : null}
           <div className="mt-3 max-w-md">
             <Sel label={L("Modello da addestrare", "Model to train")} value={notWriter ? "" : tc.model} disabled={training} placeholder={L("Scegli un modello che scrive testo", "Choose a model that writes text")} onChange={app.pickTrainModel} options={writers.map((m) => [m.id, `${m.name} · ${m.params}`])} />
@@ -184,6 +188,8 @@ export function GuidedView({ onConfigure }: { onConfigure: () => void }) {
           {g.run && !training && g.block !== "no-run" && g.block !== "running" ? <div className="mt-4"><button type="button" className="btn" onClick={() => setStep(4)}>{L("Continua: prima e dopo", "Continue: before and after")}</button></div> : null}
         </section>
       ) : null}
+
+      {step === 3 || step === 4 ? <ServiceData /> : null}
 
       {step === 4 ? (
         <section className="card" aria-labelledby="g-cmp">

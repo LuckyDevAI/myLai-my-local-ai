@@ -159,20 +159,27 @@ export function comparisonQuestions(examples: Example[], typed: string[], traine
   return { questions, inTraining, duplicates, overLimit };
 }
 
-export type CompareBlock = "no-run" | "simulation" | "running" | "stopped" | "error";
+export type CompareBlock = "no-run" | "simulation" | "running" | "stopped" | "error" | "deleted";
 
 /** Why a before/after comparison cannot be shown; null when a real trained adapter exists on the service. */
-export function compareBlock(run: { mode: "sim" | "live"; state: "idle" | "running" | "done" | "stopped" | "error"; jobId: string | null } | null): CompareBlock | null {
+export function compareBlock(run: { mode: "sim" | "live"; state: "idle" | "running" | "done" | "stopped" | "error"; jobId: string | null; adapterDeleted?: boolean } | null): CompareBlock | null {
   if (!run || run.state === "idle") return "no-run";
   if (run.mode === "sim") return "simulation";
   if (run.state === "running") return "running";
   if (run.state === "stopped") return "stopped";
+  // The user erased the adapter from the service: there is no trained model left to ask.
+  if (run.state === "done" && run.adapterDeleted) return "deleted";
   if (run.state === "error" || !run.jobId) return "error";
   return null;
 }
 
 export function compareBlockText(block: CompareBlock): [string, string] {
   switch (block) {
+    case "deleted":
+      return [
+        "Nessun confronto: hai eliminato l'adattatore addestrato dal servizio, quindi non c'è più un modello addestrato da interrogare. Per un nuovo confronto ripeti l'addestramento.",
+        "No comparison: you deleted the trained adapter from the service, so there is no trained model left to ask. For a new comparison, train again.",
+      ];
     case "simulation":
       return [
         "Nessun confronto: questo run era una simulazione, quindi non esiste un modello addestrato da interrogare. myLai non mostra risposte inventate. Per un confronto vero serve il servizio di addestramento su un computer con GPU: scegli «Servizio di addestramento» nel passo 3 e ripeti l'addestramento.",
