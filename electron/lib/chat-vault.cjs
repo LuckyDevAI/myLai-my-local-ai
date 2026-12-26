@@ -19,14 +19,36 @@ const fail = (code) => new Error(code);
 
 const isConversation = (c) => Boolean(c) && typeof c === "object" && typeof c.id === "string" && typeof c.title === "string" && Array.isArray(c.messages);
 
-function writePrivate(file, data, flag = "w") {
+function syncDirectory(file, platform) {
+  let fd = null;
+  try {
+    fd = fs.openSync(path.dirname(file), "r");
+    fs.fsyncSync(fd);
+  } catch (error) {
+    // Windows cannot open or sync a directory this way. Only this directory sync is optional there.
+    if (platform !== "win32") throw error;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
+function writePrivate(file, data, flag = "w", platform = process.platform) {
   const tmp = file + ".tmp";
-  fs.writeFileSync(tmp, data, { mode: 0o600 });
+  let fd = null;
+  try {
+    fd = fs.openSync(tmp, "w", 0o600);
+    fs.writeFileSync(fd, data);
+    fs.fsyncSync(fd);
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
   if (flag === "wx" && fs.existsSync(file)) {
     fs.rmSync(tmp, { force: true });
     throw fail("chat-key-exists");
   }
   fs.renameSync(tmp, file);
+  // The rename itself must survive a power loss before a caller may delete its clear-text source.
+  syncDirectory(file, platform);
 }
 
 class ChatVault {
@@ -97,7 +119,7 @@ class ChatVault {
         this.key = key;
         this.kid = kid;
         // The operating system rotated its own key: wrap ours again under the new one.
-        if (shouldReEncrypt) await this.safeStorage.encryptStringAsync(result).then((again) => writePrivate(this.keyFile, again)).catch(() => {});
+        if (shouldReEncrypt) await this.safeStorage.encryptStringAsync(result).then((again) => writePrivate(this.keyFile, again, "w", this.platform));
       } catch {
         return { mode: "locked", reason: "key-unreadable" };
       }
@@ -110,7 +132,7 @@ class ChatVault {
     const back = await this.safeStorage.decryptStringAsync(sealed);
     if (!back || JSON.parse(back.result).key !== key.toString("base64")) return { mode: "unavailable", reason: "no-keychain" };
     fs.mkdirSync(this.root, { recursive: true });
-    writePrivate(this.keyFile, sealed, "wx");
+    writePrivate(this.keyFile, sealed, "wx", this.platform);
     this.key = key;
     this.kid = kid;
     return { mode: "encrypted", reason: null };
@@ -186,7 +208,7 @@ class ChatVault {
       const data = this.seal(conversation.id, conversation);
       fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
       if (this.platform !== "win32") fs.chmodSync(this.dir, 0o700);
-      writePrivate(file, data);
+      writePrivate(file, data, "w", this.platform);
       this.known.add(conversation.id);
       return true;
     });

@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import type { ReactNode } from "react";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -91,6 +91,43 @@ describe("Chats on disk: the encrypted store of the desktop app", () => {
     expect(await again.remove(["a", "../b", "missing"])).toBe(1);
     expect(readdirSync(join(dir, "chats"))).toEqual(["b.mlc"]);
     expect(await code(again.put({ ...conv("x"), id: "../escape" }))).toBe("chat-invalid");
+  });
+
+  it("syncs the temporary file before renaming it, then syncs its folder, for the key and every chat", async () => {
+    const dir = tempDir();
+    const fds = new Map<number, string>();
+    const events: string[] = [];
+    const original = { open: fs.openSync, fsync: fs.fsyncSync, close: fs.closeSync, rename: fs.renameSync };
+    const label = (fd: number) => fds.get(fd) ?? `fd ${fd}`;
+    vi.spyOn(fs, "openSync").mockImplementation((file, flags, mode) => {
+      const requested = String(file);
+      // Windows cannot open a directory: use a real file as the descriptor, keeping the requested name in the trace.
+      const actual = process.platform === "win32" && (requested === dir || requested === join(dir, "chats")) ? join(dir, "chat-key.bin") : file;
+      const fd = original.open(actual, flags, mode);
+      fds.set(fd, requested);
+      return fd;
+    });
+    vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => { events.push(`fsync:${label(fd)}`); original.fsync(fd); });
+    vi.spyOn(fs, "closeSync").mockImplementation((fd) => { events.push(`close:${label(fd)}`); original.close(fd); });
+    vi.spyOn(fs, "renameSync").mockImplementation((from, to) => { events.push(`rename:${String(from)}->${String(to)}`); original.rename(from, to); });
+    try {
+      const vault = new ChatVault({ dir, safeStorage: keychain() });
+      await vault.status();
+      await vault.put(conv("a"));
+      const key = vault.keyFile;
+      const chat = join(dir, "chats", "a.mlc");
+      expect(events.filter((event) => event.startsWith("fsync:") || event.startsWith("rename:"))).toEqual([
+        `fsync:${key}.tmp`, `rename:${key}.tmp->${key}`, `fsync:${dir}`,
+        `fsync:${chat}.tmp`, `rename:${chat}.tmp->${chat}`, `fsync:${join(dir, "chats")}`,
+      ]);
+      // Both file descriptors are closed before either rename.
+      const keyRename = events.indexOf(`rename:${key}.tmp->${key}`);
+      const chatRename = events.indexOf(`rename:${chat}.tmp->${chat}`);
+      expect(events.indexOf(`close:${key}.tmp`)).toBeLessThan(keyRename);
+      expect(events.indexOf(`close:${chat}.tmp`)).toBeLessThan(chatRename);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("writes nothing at all where the keychain cannot protect the key, and says why", async () => {
@@ -212,6 +249,41 @@ describe("Chats saved in clear text by an earlier version", () => {
     expect(second.state).toMatchObject({ plain: 0, migrated: 1 });
     expect(await plainLeft()).toBeNull();
     expect(second.list.map((c) => c.id).sort()).toEqual(["a", "b"]);
+  });
+
+  it("an fsync error leaves every clear-text copy in place, even after the encrypted file was renamed", async () => {
+    const dir = tempDir();
+    const purged = { count: 0 };
+    const bridge = chatsBridge(new ChatVault({ dir, safeStorage: keychain() }), purged);
+    await seedPlain([conv("a"), conv("b")]);
+    const fds = new Map<number, string>();
+    const original = { open: fs.openSync, fsync: fs.fsyncSync };
+    vi.spyOn(fs, "openSync").mockImplementation((file, flags, mode) => {
+      const requested = String(file);
+      // Windows cannot open a directory: use a real file as the descriptor, keeping the requested name in the trace.
+      const actual = process.platform === "win32" && (requested === dir || requested === join(dir, "chats")) ? join(dir, "chat-key.bin") : file;
+      const fd = original.open(actual, flags, mode);
+      fds.set(fd, requested);
+      return fd;
+    });
+    vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+      if (fds.get(fd) === join(dir, "chats")) throw new Error("power loss: folder sync failed");
+      original.fsync(fd);
+    });
+    try {
+      const first = await conversationStorage(bridge).load();
+      expect(first.list.map((c) => c.id).sort()).toEqual(["a", "b"]);
+      expect(first.state).toMatchObject({ plain: 2, migrated: 0 });
+      expect(await plainLeft()).toEqual(["a", "b"]);
+      expect(purged.count).toBe(0);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    // Once the disk works again, the already-renamed copies are checked and the move can finish.
+    const second = await conversationStorage(bridge).load();
+    expect(second.state).toMatchObject({ plain: 0, migrated: 0 });
+    expect(await plainLeft()).toBeNull();
+    expect(purged.count).toBe(1);
   });
 
   it("an interrupted move does not replace a newer encrypted copy with the older clear one", async () => {
