@@ -1,5 +1,5 @@
 # The HTTP service (server.py) needs nothing beyond Python 3.9+.
-# The training worker (train_worker.py) needs:
+# The workers (train_worker.py and compare_worker.py) need:
 torch
 transformers>=4.46
 datasets

@@ -73,17 +73,47 @@ Every call below needs `Authorization: Bearer <key>`.
 | `POST /train` | `{ "config": {...}, "samples": [...] }` → `{ "id": "..." }`. Hugging Face token in the `X-HF-Token` header. |
 | `GET /train/{id}` | `{ step, steps, loss, val_loss, sps, eta, tokens, vram, elapsed, state }`, state: `running`, `done`, `stopped`, `error` |
 | `POST /train/{id}/stop` | Terminates the training process and returns the status (`stopped`) |
+| `POST /compare` | `{ "job": "<id of a finished job>", "questions": ["..."], "max_tokens": 256 }` → `{ "id": "..." }`. 1 to 20 questions, each up to 4,000 characters; `max_tokens` 1 to 1,024. |
+| `GET /compare/{id}` | `{ state, done, total, device, results: [{ question, base, tuned }] }`, state: `running`, `done`, `stopped`, `error` |
+| `POST /compare/{id}/stop` | Terminates the comparison process and returns the status with the answers so far |
 | `GET /health` | `{ "ok": true }`, without a key. It reveals nothing else. |
 
 Errors: `401` key missing or wrong, `403` Host or Origin not allowed, `404` unknown job,
-`400` / `413` bad or too large body.
+`400` / `413` bad or too large body, `409` for a comparison asked while a training or another
+comparison is running, or for a job that left no adapter (stopped or failed).
 
 Each job runs in its own process, so Stop really ends the work and frees the GPU. The adapter
 is saved in `<jobs>/<id>/adapter`. The token is passed to that process through its environment
 and is never written to disk or logs. The worker trains causal language models; embedding
 models are not supported yet.
 
-Test: `python tests/test_server.py` (key, Host, Origin, stop, secrets never stored or logged).
+## Before and after (`/compare`)
+
+myLai's guided path asks the same questions to the base model and to the trained one. The
+engine myLai runs models with (colibri 2.4.0) has no documented way to load an adapter trained
+here: its command line and its server have no adapter option, and the loader inside its binary
+expects its own format (`colibri-lora-v1`, `o_proj` only, tied to colibri's own model files)
+with no converter in the release. So the comparison is done by this service.
+
+`compare_worker.py` runs in its own process: it loads the job's base model once, attaches the
+adapter saved in `<jobs>/<id>/adapter`, and answers every question twice, with the adapter
+switched off and switched on. Same prompt format as training, no sampling: the only difference
+between the two answers is the adapter. `device` in the result says where it ran (`cuda`, `mps`
+or `cpu`). It works without a GPU for small models, slowly. A finished job can be compared
+after the service restarts, as long as its folder is still there.
+
+Choosing the questions is the caller's job: myLai sends only questions that were not in the
+training samples.
+
+Test: `python tests/test_server.py` (key, Host, Origin, stop, secrets never stored or logged,
+and the same for `/compare`, with stand-in workers: no GPU needed).
+
+## Changes in 0.2.0
+
+- New `/compare` routes, behind the same key, Host and Origin checks.
+- Training fix: the loss now ignores only padding. Before, every token equal to the pad token
+  was ignored, and many models pad with their end-of-turn token: they never learned to stop and
+  repeated themselves until the length limit.
 
 ## Changes in 0.1.1
 

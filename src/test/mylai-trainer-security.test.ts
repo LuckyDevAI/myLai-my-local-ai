@@ -116,4 +116,18 @@ describe("Training service key in the interface", () => {
     expect(en403).toMatch(/--allow-origin/);
     expect(it401).not.toBe(en401);
   });
+
+  it("reaches the comparison routes with the key and refuses any other path", async () => {
+    const calls = stubFetch();
+    await trainerRequest({ base: "http://127.0.0.1:8090", method: "POST", path: "/compare", body: { job: "j", questions: ["q"] }, key: KEY });
+    await trainerRequest({ base: "http://127.0.0.1:8090", path: "/compare/abc", key: KEY });
+    await trainerRequest({ base: "http://127.0.0.1:8090", method: "POST", path: "/compare/abc/stop", key: KEY });
+    expect(calls.map((c) => c.url.replace("http://127.0.0.1:8090", ""))).toEqual(["/compare", "/compare/abc", "/compare/abc/stop"]);
+    expect(calls.every((c) => c.init.headers["authorization"] === "Bearer " + KEY)).toBe(true);
+    for (const path of ["/compare/../train", "/compare/a/b/stop", "/compared", "/admin", "/compare?x=1"]) {
+      await expect(trainerRequest({ base: "http://127.0.0.1:8090", path, key: KEY })).rejects.toThrow("invalid-path");
+    }
+    await expect(trainerRequest({ base: "http://trainer.example.com", method: "POST", path: "/compare", body: {}, key: KEY })).rejects.toThrow("insecure-key");
+    expect(calls).toHaveLength(3);
+  });
 });

@@ -10,9 +10,10 @@ import { canSendKey, canSendToken } from "@/lib/mylai/trainer-rules";
 import { fromYaml, toYaml, type FlatValue } from "@/lib/mylai/yaml";
 import { useApp } from "../store";
 import { Field, LossChart, Range, Seg, Sel, Tile } from "../ui";
+import { GuidedView } from "./GuidedView";
 import { RunsTable } from "./HistoryView";
 
-type Tab = "config" | "run" | "history";
+type Tab = "guided" | "config" | "run" | "history";
 const lrText = (v: number) => v.toExponential(0).replace("e-", "e-");
 
 export function TrainView() {
@@ -71,12 +72,14 @@ export function TrainView() {
     <>
       <div className="head"><h1>{L("Addestra", "Train")}</h1><p>{L("Configura e avvia l'addestramento", "Configure and start training")}</p></div>
       <div className="tabs" role="tablist">
-        {([["config", L("Configura", "Configure")], ["run", L("Run attuale", "Current run")], ["history", L("Cronologia", "History")]] as const).map(([id, label]) => (
+        {([["guided", L("Percorso guidato", "Guided path")], ["config", L("Configura", "Configure")], ["run", L("Run attuale", "Current run")], ["history", L("Cronologia", "History")]] as const).map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>{label}</button>
         ))}
         <span className={"badge ms-auto" + (sim ? " sim" : " ok")}>{sim ? L("Simulazione", "Simulation") : L("Servizio reale", "Real service")}</span>
         <span className={"badge" + (training ? " run" : "")}>{badge}</span>
       </div>
+
+      {tab === "guided" ? <GuidedView onConfigure={() => setTab("config")} /> : null}
 
       {tab === "config" ? (
         <div className="wrap">

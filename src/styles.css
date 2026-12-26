@@ -323,3 +323,19 @@ input[type="range"] { width: 100%; accent-color: var(--acc); }
 @media (max-width: 1000px) {
   .chat-wrap { grid-template-columns: minmax(0, 1fr); } .convs { height: auto; min-height: 0; max-height: 220px; }
 }
+
+/* Guided path "Train your model": theme variables only. */
+.gsteps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.gsteps > button { text-align: start; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; color: var(--mut); cursor: pointer; font-size: 13px; min-width: 0; }
+.gsteps > button b { display: block; color: var(--txt); font-size: 14px; overflow-wrap: anywhere; }
+.gsteps > button.on { border-color: var(--acc); background: color-mix(in oklab, var(--acc) 10%, var(--panel)); }
+.gsteps > button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.gex { border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
+.gex.out { border-color: var(--acc); }
+.gex textarea, .gq textarea { width: 100%; min-height: 64px; resize: vertical; }
+.cmp { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.cmp > div { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
+.cmp > div.tuned { border-color: var(--acc); }
+.cmp h4 { font-size: 12px; color: var(--mut); margin-bottom: 6px; font-weight: 600; }
+.cmp p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+@media (max-width: 760px) { .gsteps { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cmp { grid-template-columns: minmax(0, 1fr); } }

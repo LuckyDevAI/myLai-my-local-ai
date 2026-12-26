@@ -51,7 +51,7 @@ def main(job_dir):
     except Exception:                              # not installed, or no supported GPU here
         use_unsloth = False
     from datasets import Dataset
-    from transformers import DataCollatorForLanguageModeling, Trainer, TrainerCallback, TrainingArguments
+    from transformers import Trainer, TrainerCallback, TrainingArguments
 
     targets = cfg.get("target_modules") or ["q_proj", "k_proj", "v_proj", "o_proj"]
     if use_unsloth:
@@ -122,8 +122,18 @@ def main(job_dir):
                 tokens=step * batch * ctx,
                 vram=round(torch.cuda.max_memory_allocated() / 1e9, 2) if cuda else 0)
 
+    def collate(features):
+        # Labels are the inputs, ignored only where the batch is padding (attention mask 0).
+        # The stock collator ignores every token equal to the pad token: many models pad with
+        # their end-of-turn token, so they would never learn to stop.
+        padded = tokenizer.pad(features, return_tensors="pt")
+        labels = padded["input_ids"].clone()
+        labels[padded["attention_mask"] == 0] = -100
+        padded["labels"] = labels
+        return padded
+
     trainer = Trainer(model=model, args=args, train_dataset=train_ds, eval_dataset=eval_ds,
-                      data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False), callbacks=[Progress()])
+                      data_collator=collate, callbacks=[Progress()])
     trainer.train()
     adapter_dir = os.path.join(job_dir, "adapter")
     model.save_pretrained(adapter_dir)

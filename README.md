@@ -58,6 +58,15 @@ the models that suit your machine, runs them locally and lets you fine-tune your
 - **Train.** Dataset upload (CSV, JSONL, JSON, TXT, MD), LoRA / QLoRA, simple and advanced
   parameters, YAML configurations, live loss. Real training uses the optional
   [training service](trainer/); without it the run is a simulation and is labelled as one.
+- **Train your model, step by step.** The "Guided path" tab of Train: 1) choose your documents
+  (PDF, Word, TXT, MD, read on this computer); 2) build the examples and check, edit or delete
+  each one before training (examples written by the local model are marked as such); 3) train
+  with the training service; 4) see the same questions answered by the base model and by the
+  trained one, side by side. The comparison questions are kept out of training, and the answers
+  come from the training service, which loads the model with and without the adapter. After a
+  simulation there is no comparison at all: myLai never shows made-up answers. Training teaches
+  a style and a format; to quote facts from your documents, attaching them in Chat is more
+  reliable.
 - **Private.** No account, no tracking, nothing sent to us.
 - **50 languages**, 14 themes (including the Gemello AGI collection), built-in tutorial and help. Choose themes from the compact, searchable picker in the gear menu.
 
@@ -68,8 +77,9 @@ the models that suit your machine, runs them locally and lets you fine-tune your
 Installers are on the [releases page](https://github.com/LuckyDevAI/myLai-my-local-ai/releases).
 The published release is **v0.1.0** (21 December 2026), for Windows and Linux; the macOS
 package is not published yet. The source-code ZIP on that page is not an installer.
-The code in this repository is version 0.1.1, which is not released yet: it requires a key for
-the training service, fixes a lost-message bug in Chat and moves to a supported Electron.
+The code in this repository is version 0.2.0, which is not released yet: on top of 0.1.1 (key
+for the training service, Chat fix, supported Electron; never released either) it adds private
+documents in Chat, the Agents page with MCP tools, and the guided path "Train your model".
 
 | System | File | In v0.1.0 |
 | --- | --- | --- |
@@ -102,7 +112,10 @@ python trainer/server.py            # http://127.0.0.1:8090, shows the service k
 
 In myLai → Train choose "Training service" and paste the key in "Service key". The service
 answers only requests that carry that key, from this computer's address and not from web pages
-(no CORS by default). Contract: `POST /train`, `GET /train/{id}`, `POST /train/{id}/stop`. See
+(no CORS by default). Contract: `POST /train`, `GET /train/{id}`, `POST /train/{id}/stop`, and
+for the before/after comparison `POST /compare`, `GET /compare/{id}`, `POST /compare/{id}/stop`
+(same key, Host and Origin rules). The comparison runs in the service because colibri 2.4.0
+has no documented way to load an adapter trained this way. See
 [trainer/README.md](trainer/README.md) for the key, the options and a server (VPS) setup.
 
 ### Build from source, contribute
@@ -161,6 +174,15 @@ modelli adatti alla tua macchina, li esegue in locale e ti permette di addestrar
   indicato come tale. Il servizio mostra una chiave all'avvio: va incollata in
   Addestra → «Chiave del servizio». Risponde solo alle richieste con quella chiave e non alle
   pagine web ([dettagli](trainer/README.md)).
+- **Addestra il tuo modello, passo per passo.** La scheda «Percorso guidato» di Addestra:
+  1) scegli i documenti (PDF, Word, TXT, MD, letti su questo computer); 2) crea gli esempi e
+  controlla, modifica o elimina ognuno prima di addestrare (quelli scritti dal modello locale
+  sono marcati come tali); 3) addestra con il servizio di addestramento; 4) guarda le stesse
+  domande con la risposta del modello di base e di quello addestrato, affiancate. Le domande del
+  confronto restano fuori dall'addestramento e le risposte arrivano dal servizio, che carica il
+  modello con e senza l'adattatore. Dopo una simulazione non c'è alcun confronto: myLai non
+  mostra mai risposte inventate. L'addestramento insegna stile e formato; per citare i fatti dei
+  documenti è più affidabile allegarli nella Chat.
 - **Privata.** Nessun account, nessun tracciamento, niente inviato a noi.
 - **50 lingue**, 14 temi (inclusa la collezione Gemello AGI), tutorial e aiuto integrati. Scegli i temi dal selettore compatto con ricerca nel menu a ingranaggio.
 
@@ -169,9 +191,10 @@ modelli adatti alla tua macchina, li esegue in locale e ti permette di addestrar
 Gli installer sono nella [pagina delle release](https://github.com/LuckyDevAI/myLai-my-local-ai/releases)
 (vedi la tabella sopra). La release pubblicata è la **v0.1.0** (21 dicembre 2026), per Windows e
 Linux; il pacchetto macOS non è ancora pubblicato. Lo ZIP del codice sorgente in quella pagina
-non è un installer. Il codice di questo repository è la versione 0.1.1, non ancora rilasciata:
-richiede una chiave per il servizio di addestramento, corregge la perdita di messaggi nella Chat
-e passa a una versione supportata di Electron.
+non è un installer. Il codice di questo repository è la versione 0.2.0, non ancora rilasciata:
+oltre alla 0.1.1 (chiave per il servizio di addestramento, correzione della Chat, Electron
+supportato; anch'essa mai rilasciata) aggiunge i documenti privati nella Chat, la pagina Agenti
+con gli strumenti MCP e il percorso guidato «Addestra il tuo modello».
 
 > **Versioni non ancora firmate.** Finché non sarà aggiunta la firma aziendale, il sistema
 > mostrerà un avviso. Windows: *Ulteriori informazioni → Esegui comunque*. macOS: clic destro

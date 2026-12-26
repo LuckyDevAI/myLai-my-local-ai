@@ -9,7 +9,14 @@ on your own server.
     GET  /train/{id}        -> {"step", "steps", "loss", "val_loss", "sps", "eta", "tokens",
                                 "vram", "elapsed", "state": "queued|running|done|stopped|error"}
     POST /train/{id}/stop   stops the job (its process is terminated) -> the job's status
+    POST /compare           {"job": "<finished job id>", "questions": [...], "max_tokens": 256}  ->  {"id": "..."}
+    GET  /compare/{id}      -> {"state", "done", "total", "device", "results": [{"question", "base", "tuned"}]}
+    POST /compare/{id}/stop stops the comparison -> its status
     GET  /health            -> {"ok": true}   (no key needed, reveals nothing else)
+
+A comparison loads the base model once, with the adapter the job trained, and answers every
+question twice: adapter off (the base model) and adapter on (the trained one). It runs in its own
+process (compare_worker.py) and obeys the same key, Host and Origin rules as every other route.
 
 Who may call it:
   * every route except OPTIONS and /health needs the service key: `Authorization: Bearer <key>`.
@@ -48,6 +55,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_BODY = 512 * 1024 * 1024
 JOBS = {}
+COMPARES = {}
+MAX_QUESTIONS = 20
+MAX_QUESTION_CHARS = 4000
+MAX_NEW_TOKENS = 1024
+ID = r"[A-Za-z0-9_-]{1,64}"
 LOCK = threading.Lock()
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 MIN_KEY_LENGTH = 16
@@ -114,6 +126,20 @@ def worker_command(job_dir):
     return [sys.executable, worker, job_dir]
 
 
+def compare_command(job_dir, compare_dir):
+    """The process that answers the comparison questions. MYLAI_TRAINER_COMPARE_WORKER replaces it (tests)."""
+    worker = os.environ.get("MYLAI_TRAINER_COMPARE_WORKER") or os.path.join(HERE, "compare_worker.py")
+    return [sys.executable, worker, job_dir, compare_dir]
+
+
+class Refused(Exception):
+    """A request that is well formed but cannot be served now: (http status, message)."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
 def read_progress(job_dir):
     try:
         with open(os.path.join(job_dir, "progress.json"), encoding="utf-8") as handle:
@@ -175,7 +201,7 @@ def start_job(config, samples, token):
 
 
 def stop_job(job):
-    """Terminate the training process (and its children) and wait until it is gone."""
+    """Terminate the job's process (and its children) and wait until it is gone."""
     process = job["process"]
     if process.poll() is None:
         try:
@@ -196,7 +222,85 @@ def stop_job(job):
             process.wait(timeout=10)
         job["state"] = "stopped"
         job["ended"] = time.time()
-    return job_status(job)
+    return compare_status(job) if job.get("kind") == "compare" else job_status(job)
+
+
+def finished_job_dir(job_id):
+    """The folder of a job whose training ended and left an adapter. Works after a restart too."""
+    if not isinstance(job_id, str) or not re.fullmatch(ID, job_id):
+        raise Refused(404, "job not found")
+    job_dir = os.path.join(SETTINGS["jobs_dir"], job_id)
+    if not os.path.isfile(os.path.join(job_dir, "config.json")):
+        raise Refused(404, "job not found")
+    with LOCK:
+        job = JOBS.get(job_id)
+    if job and job["process"].poll() is None:
+        raise Refused(409, "the job is still training")
+    if read_progress(job_dir).get("state") != "done" or not os.path.isdir(os.path.join(job_dir, "adapter")):
+        raise Refused(409, "the job has no trained adapter (it did not finish)")
+    return job_dir
+
+
+def busy():
+    """True while any training or comparison process is alive: the GPU holds one model at a time."""
+    with LOCK:
+        running = list(JOBS.values()) + list(COMPARES.values())
+    return any(item["process"].poll() is None for item in running)
+
+
+def start_compare(body, token):
+    if not isinstance(body, dict):
+        raise ValueError("a JSON object is required")
+    questions = body.get("questions")
+    if not isinstance(questions, list) or not questions or len(questions) > MAX_QUESTIONS:
+        raise ValueError("questions: a list of 1 to %d texts is required" % MAX_QUESTIONS)
+    if not all(isinstance(q, str) and q.strip() and len(q) <= MAX_QUESTION_CHARS for q in questions):
+        raise ValueError("every question is a non-empty text of at most %d characters" % MAX_QUESTION_CHARS)
+    max_tokens = body.get("max_tokens", 256)
+    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or not 1 <= max_tokens <= MAX_NEW_TOKENS:
+        raise ValueError("max_tokens: an integer from 1 to %d" % MAX_NEW_TOKENS)
+    job_dir = finished_job_dir(body.get("job"))
+    if busy():
+        raise Refused(409, "a training or a comparison is running: wait for it to end")
+    compare_id = uuid.uuid4().hex[:16]
+    compare_dir = os.path.join(job_dir, "compare-" + compare_id)
+    os.makedirs(compare_dir)
+    with open(os.path.join(compare_dir, "request.json"), "w", encoding="utf-8") as handle:
+        json.dump({"questions": [q.strip() for q in questions], "max_tokens": max_tokens}, handle, ensure_ascii=False)
+    env = dict(os.environ)
+    if token:
+        env["HF_TOKEN"] = token          # environment only: never on disk, never logged
+    log = open(os.path.join(compare_dir, "worker.log"), "w", encoding="utf-8")
+    kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    process = subprocess.Popen(compare_command(job_dir, compare_dir), env=env, stdout=log, stderr=subprocess.STDOUT, cwd=compare_dir, **kwargs)
+    compare = {"id": compare_id, "kind": "compare", "dir": compare_dir, "process": process, "state": "running",
+               "started": time.time(), "total": len(questions), "log": log}
+    with LOCK:
+        COMPARES[compare_id] = compare
+    return compare
+
+
+def compare_status(compare):
+    progress = read_progress(compare["dir"])
+    code = compare["process"].poll()
+    state = compare["state"]
+    if state == "running" and code is not None:
+        if progress.get("state") == "done" and code == 0:
+            state = "done"
+        else:
+            state = "error"
+            progress.setdefault("error", "the comparison process ended with code %s" % code)
+        compare["state"] = state
+    results = [
+        {"question": str(r.get("question", "")), "base": str(r.get("base", "")), "tuned": str(r.get("tuned", ""))}
+        for r in progress.get("results") or [] if isinstance(r, dict)
+    ]
+    return {
+        "id": compare["id"], "state": state, "done": len(results), "total": compare["total"],
+        "device": progress.get("device"), "results": results,
+        "elapsed": round(time.time() - compare["started"], 1),
+        "error": progress.get("error") if state == "error" else None,
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -249,6 +353,10 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             return JOBS.get(job_id)
 
+    def _compare(self, compare_id):
+        with LOCK:
+            return COMPARES.get(compare_id)
+
     def do_OPTIONS(self):
         if self._allowed(needs_key=False):
             self._send(200)
@@ -260,6 +368,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._allowed(needs_key=True):
             return
+        match = re.fullmatch(r"/compare/([A-Za-z0-9_-]+)", self.path)
+        if match:
+            compare = self._compare(match.group(1))
+            if not compare:
+                return self._send(404, {"error": "not found"})
+            return self._send(200, compare_status(compare))
         match = re.fullmatch(r"/train/([A-Za-z0-9_-]+)", self.path)
         job = self._job(match.group(1)) if match else None
         if not job:
@@ -275,17 +389,31 @@ class Handler(BaseHTTPRequestHandler):
             if not job:
                 return self._send(404, {"error": "not found"})
             return self._send(200, stop_job(job))
-        if self.path != "/train":
+        match = re.fullmatch(r"/compare/([A-Za-z0-9_-]+)/stop", self.path)
+        if match:
+            compare = self._compare(match.group(1))
+            if not compare:
+                return self._send(404, {"error": "not found"})
+            return self._send(200, stop_job(compare))
+        if self.path not in ("/train", "/compare"):
             return self._send(404, {"error": "not found"})
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
         if length <= 0 or length > MAX_BODY:
             return self._send(413, {"error": "body missing or too large"})
         try:
             body = json.loads(self.rfile.read(length).decode("utf-8"))
-            job = start_job(body.get("config"), body.get("samples"), self.headers.get("X-HF-Token"))
+            if self.path == "/compare":
+                started = start_compare(body, self.headers.get("X-HF-Token"))
+            else:
+                started = start_job(body.get("config"), body.get("samples"), self.headers.get("X-HF-Token"))
+        except Refused as error:
+            return self._send(error.status, {"error": str(error)})
         except (ValueError, AttributeError) as error:
             return self._send(400, {"error": str(error)})
-        self._send(200, {"id": job["id"]})
+        self._send(200, {"id": started["id"]})
 
 
 def main(argv=None):
@@ -326,8 +454,9 @@ def main(argv=None):
         pass
     finally:
         with LOCK:
-            for job in JOBS.values():
-                stop_job(job)
+            running = list(JOBS.values()) + list(COMPARES.values())
+        for job in running:
+            stop_job(job)
     return 0
 
 

@@ -1,7 +1,7 @@
 {
   "name": "mylai",
   "productName": "myLai",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "myLai (my Local AI): run and train AI models on your own computer",
   "author": "Apprentice Technology",
   "license": "Apache-2.0",

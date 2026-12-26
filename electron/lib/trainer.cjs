@@ -19,7 +19,7 @@ function checkBase(base) {
 async function trainerRequest({ base, method = "GET", path = "/", body, token, key }) {
   const checked = checkBase(base);
   if (!checked.ok) throw new Error("invalid-url");
-  if (!/^\/train(\/[A-Za-z0-9_-]+(\/stop)?)?$/.test(path) && path !== "/health") throw new Error("invalid-path");
+  if (!/^\/(train|compare)(\/[A-Za-z0-9_-]+(\/stop)?)?$/.test(path) && path !== "/health") throw new Error("invalid-path");
   if (path === "/health") key = null;
   if (key && !checked.secure) throw new Error("insecure-key");
   if (token && !checked.secure) throw new Error("insecure-token");

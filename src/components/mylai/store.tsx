@@ -21,6 +21,7 @@ import { SimTrainer, type TrainSnapshot } from "@/lib/mylai/sim-trainer";
 import { TrainerError, getJob, startJob, stopJob } from "@/lib/mylai/trainer-client";
 import { canSendKey, canSendToken } from "@/lib/mylai/trainer-rules";
 import { trainerErrorText } from "@/lib/mylai/trainer-errors";
+import { useGuided, type DoneJob } from "./use-guided";
 import { THEME_IDS, type ThemeId } from "@/lib/mylai/themes";
 
 // ---------------------------------------------------------------- types
@@ -619,6 +620,10 @@ function useStore() {
   const [runMode, setRunMode] = useState<"sim" | "live">("sim");
   const trRef = useRef<SimTrainer | null>(null);
   const jobRef = useRef<{ id: string; base: string; key: string | null } | null>(null);
+  /** The last job the service trained to the end: the only thing a before/after comparison may use. */
+  const [doneJob, setDoneJob] = useState<DoneJob | null>(null);
+  /** Whether the current or last run was started by the guided path (its examples) or from Configure (a dataset file). */
+  const [guidedRun, setGuidedRun] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const tStart = useRef(0);
   const tm = TRAIN_MODELS.find((m) => m.id === tc.model) ?? TRAIN_MODELS[0]!;
@@ -651,14 +656,18 @@ function useStore() {
     return () => clearInterval(id);
   }, [training, runMode, pushEvents, finalizeTrain]);
 
-  const startTrain = useCallback(async (): Promise<boolean> => {
+  /** `override.samples`: the examples of the guided path, used instead of the dataset file. */
+  const startTrain = useCallback(async (override?: { samples: unknown[] }): Promise<boolean> => {
     const T = Lref.current;
-    if (!ds || training) return false;
+    const given = Array.isArray(override?.samples) ? override.samples : null;
+    if ((!ds && !given) || training) return false;
     tStart.current = Date.now();
     setTHist([]);
     setRunMode(tc.mode);
+    setDoneJob(null);
+    setGuidedRun(Boolean(given));
     if (tc.mode === "sim") {
-      trRef.current = new SimTrainer(tc, tm, ds.rows.length, hwSummary ? hwSummary.vramGB : null);
+      trRef.current = new SimTrainer(tc, tm, given ? given.length : (ds?.rows.length ?? 0), hwSummary ? hwSummary.vramGB : null);
       setTSnap(trRef.current.snapshot());
       setTState("running");
       setTraining(true);
@@ -673,7 +682,7 @@ function useStore() {
       return false;
     }
     try {
-      const samples = ds.rows.map((r) => (tc.completionCol ? { prompt: String(r[tc.textCol] ?? ""), completion: String(r[tc.completionCol] ?? "") } : { text: String(r[tc.textCol] ?? "") }));
+      const samples = given ?? (ds?.rows ?? []).map((r) => (tc.completionCol ? { prompt: String(r[tc.textCol] ?? ""), completion: String(r[tc.completionCol] ?? "") } : { text: String(r[tc.textCol] ?? "") }));
       const { mode: _mode, trainBase: _base, ...rest } = tc;
       const config = { ...rest, base_model: tm.hf, task: tm.task, target_modules: tm.targets };
       const id = await startJob(tc.trainBase, config, samples, { key: memoryKey, ...(tokenSet ? { token: { memory: memoryToken } } : {}) });
@@ -689,6 +698,7 @@ function useStore() {
           const snapNow: TrainSnapshot = { step: s.step, steps: s.steps, loss: s.loss ?? 0, val: s.val_loss ?? null, sps: s.sps ?? 0, eta: s.eta ?? 0, tokens: s.tokens ?? 0, vram: s.vram ?? 0, done: s.state === "done", progress: s.step / Math.max(1, s.steps), now: s.elapsed ?? 0 };
           setTSnap(snapNow);
           if (s.loss !== null && s.step > 0) setTHist((h) => (h.length && h.length >= s.step ? h : [...h, { l: s.loss ?? 0, v: s.val_loss ?? null }].slice(-240)));
+          if (s.state === "done") setDoneJob({ id: job.id, base: job.base, key: job.key });
           if (s.state === "done" || s.state === "stopped") finalizeTrain(snapNow, s.state, false);
           else if (s.state === "error") {
             pushLog("err", T("Il servizio ha segnalato un errore: ", "The service reported an error: ") + (s.error ?? ""));
@@ -738,7 +748,14 @@ function useStore() {
     if (m) setTc((c) => ({ ...c, model: id, batch: m.defBatch, ctx: m.defCtx, lr: m.defLr }));
   }, []);
 
+  const guided = useGuided({
+    L: Lref,
+    engine: running && cfg.mode === "live" && apiModel ? { base: cfg.liveBase, model: apiModel } : null,
+    trainMode: tc.mode, trainBase: tc.trainBase, trainModel: tm.name, training, tState, doneJob, guidedRun, memoryKey, tokenSet, memoryToken, startTrain, pushLog,
+  });
+
   return {
+    guided, doneJob,
     bridge, theme, setTheme, cfg, setCfg, set, tc, setTc, setT, runs, setRuns, logs, setLogs, pushLog, tutorialOpen, setTutorialOpen, closeTutorial, helpOpen, setHelpOpen,
     appInfo, dsettings, setDsettings, python, engine, setEngine, hw, hwSummary, setup, runSetup, installPython, measure, measuring, installed, modelDl, downloadModel, cancelDownload,
     tokenSet, tokenStatus, saveToken, clearToken, keySet, keyStatus, saveKey, clearKey, updates, setUpdates, maximized, setAppInfo,

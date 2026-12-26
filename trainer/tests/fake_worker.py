@@ -17,5 +17,6 @@ for step in range(1, steps + 1):
     with open(tmp, "w") as handle:
         json.dump({"state": "running", "step": step, "steps": steps, "loss": round(2.0 / step + 0.3, 4), "val_loss": None}, handle)
     os.replace(tmp, os.path.join(job, "progress.json"))
+os.makedirs(os.path.join(job, "adapter"), exist_ok=True)           # an empty stand-in for the saved adapter
 with open(os.path.join(job, "progress.json"), "w") as handle:
     json.dump({"state": "done", "step": steps, "steps": steps, "loss": 0.4}, handle)
