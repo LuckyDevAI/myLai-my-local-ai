@@ -23,6 +23,15 @@ the models that suit your machine, runs them locally and lets you fine-tune your
   the measurement.
 - **Local chat.** Answers are generated on your computer through an OpenAI-compatible API on
   `http://127.0.0.1:8000/v1`.
+- **Private conversations and documents** (coming with 0.2.0, not released yet). Chats are
+  saved only on your computer: list, resume, rename, delete, delete all, export as Markdown.
+  Attach PDF, Word (.docx), TXT and MD files: their text is extracted on your computer, with
+  no network request. Password-protected files, scans without text and damaged files are
+  refused with the reason. When a document is larger than the model's context, a notice says
+  how much enters and what is left out. Document content travels as data, not as
+  instructions. Answers are rendered as Markdown with a copy button on code blocks; HTML is
+  not interpreted, images are never loaded and links work only when https, opened in the
+  system browser.
 - **Local voice dictation (Chat only).** Click the microphone, prepare the speech model once,
   then start recording. Stop to transcribe; review the text before sending. Setup downloads
   faster-whisper 1.2.1 from PyPI and Whisper base weights from Hugging Face (and private Python
@@ -97,6 +106,15 @@ modelli adatti alla tua macchina, li esegue in locale e ti permette di addestrar
   ripete davvero la misura.
 - **Chat in locale.** Le risposte sono generate sul tuo computer tramite un'API compatibile
   OpenAI su `http://127.0.0.1:8000/v1`.
+- **Conversazioni e documenti privati** (in arrivo con la 0.2.0, non ancora rilasciata). Le
+  chat sono salvate solo sul computer: elenco, riprendi, rinomina, elimina, elimina tutte,
+  esporta in Markdown. Puoi allegare PDF, Word (.docx), TXT e MD: il testo viene estratto
+  sul computer, senza richieste di rete. File protetti da password, scansioni senza testo e
+  file danneggiati vengono rifiutati con il motivo. Se un documento supera il contesto del
+  modello, un avviso dice quanta parte entra e cosa resta fuori. Il contenuto dei documenti
+  viaggia come dato, non come istruzione. Le risposte sono in Markdown, con copia dei blocchi
+  di codice; l'HTML non viene interpretato, le immagini non vengono caricate e i link
+  funzionano solo se https, aperti nel browser di sistema.
 - **Dettatura locale (solo Chat).** Premi il microfono, prepara una volta il modello vocale,
   poi inizia a registrare. Ferma per trascrivere e rileggi il testo prima di inviarlo.
   La preparazione scarica faster-whisper 1.2.1 da PyPI e Whisper base da Hugging Face (e Python

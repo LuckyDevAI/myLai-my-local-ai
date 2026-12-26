@@ -275,3 +275,42 @@ input[type="range"] { width: 100%; accent-color: var(--acc); }
   .ml-side { width: 60px; min-width: 60px; } .ml-nav a span.lbl { display: none; } .ml-nav a { justify-content: center; }
   .ml-main { padding: 16px 14px 90px; } .row3, .row2 { grid-template-columns: 1fr; } .ml-brand small { display: none; } .msg { max-width: 92%; }
 }
+
+/* ---------------------------------------------------------------- chat: conversations, attachments, Markdown answers */
+.chat-wrap { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 16px; }
+.chat-wrap.closed { grid-template-columns: minmax(0, 1fr); }
+.convs { display: flex; flex-direction: column; gap: 8px; min-height: 0; height: calc(100dvh - 230px); min-height: 280px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px; }
+.convs ul { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+.conv { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px; border-radius: 10px; border: 1px solid transparent; }
+.conv:hover { background: var(--panel2); } .conv.on { background: var(--panel2); border-color: var(--acc); }
+.conv > button.open { text-align: start; padding: 8px 10px; min-width: 0; background: none; border: 0; color: var(--txt); cursor: pointer; border-radius: 10px; }
+.conv .t { display: block; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .conv .d { display: block; font-size: 11px; color: var(--mut); }
+.conv .more { background: none; border: 0; color: var(--mut); cursor: pointer; padding: 8px; border-radius: 8px; } .conv .more:hover { color: var(--txt); }
+.conv input { margin: 4px; grid-column: 1 / -1; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; font-size: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 4px 8px; background: var(--panel2); color: var(--txt); white-space: normal; }
+.chip b { font-weight: 600; overflow-wrap: anywhere; } .chip small { color: var(--mut); white-space: nowrap; }
+.chip button { background: none; border: 0; color: var(--mut); cursor: pointer; padding: 0; display: inline-flex; } .chip button:hover { color: var(--err); }
+.msg .leftbox, .leftbox { margin-top: 8px; font-size: 12px; line-height: 1.45; border: 1px solid var(--warn); color: var(--warn); border-radius: 10px; padding: 8px 10px; white-space: normal; }
+.leftbox ul { margin: 4px 0 0; padding-inline-start: 16px; list-style: disc; } .leftbox b { font-weight: 700; }
+.msg.a.mdm { white-space: normal; }
+.md { line-height: 1.55; overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md blockquote, .md .md-code, .md .md-table { margin: 0.6em 0; }
+.md h1, .md h2, .md h3, .md h4 { font-weight: 700; margin: 0.9em 0 0.4em; line-height: 1.3; } .md h1 { font-size: 1.3em; } .md h2 { font-size: 1.18em; } .md h3 { font-size: 1.07em; }
+.md ul { list-style: disc; padding-inline-start: 1.4em; } .md ol { list-style: decimal; padding-inline-start: 1.5em; } .md li { margin: 0.2em 0; }
+.md a { color: var(--acc); text-decoration: underline; text-underline-offset: 2px; }
+.md blockquote { border-inline-start: 3px solid var(--line); padding-inline-start: 12px; color: var(--mut); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 1em 0; }
+.md code { font-family: ui-monospace, Consolas, monospace; font-size: 0.9em; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; }
+.md-code { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg); }
+.md-code-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 8px 5px 12px; font-size: 11px; color: var(--mut); border-bottom: 1px solid var(--line); background: var(--panel2); }
+.md-code-head button { display: inline-flex; align-items: center; gap: 5px; background: none; border: 1px solid var(--line); color: var(--txt); border-radius: 7px; padding: 3px 8px; font-size: 11px; cursor: pointer; } .md-code-head button:hover { border-color: var(--acc); }
+.md-code pre { margin: 0; padding: 12px; overflow-x: auto; white-space: pre; font-size: 12.5px; line-height: 1.5; }
+.md-code pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+.md-code-note { font-size: 11px; color: var(--mut); padding: 6px 12px; border-top: 1px solid var(--line); }
+.md-table { overflow-x: auto; } .md table { border-collapse: collapse; font-size: 0.93em; } .md th, .md td { border: 1px solid var(--line); padding: 5px 9px; text-align: start; } .md th { background: var(--panel2); font-weight: 600; }
+.md-img, .md-nolink { color: var(--mut); } .md-img { font-style: italic; }
+@media (max-width: 1000px) {
+  .chat-wrap { grid-template-columns: minmax(0, 1fr); } .convs { height: auto; min-height: 0; max-height: 220px; }
+}

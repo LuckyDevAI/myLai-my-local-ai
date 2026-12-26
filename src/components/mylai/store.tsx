@@ -11,7 +11,10 @@ import { desktop, errorCode, type AppInfo, type DesktopSettings, type EngineStat
 import { clamp, fmtInt } from "@/lib/mylai/format";
 import { summarize, type HardwareReport, type HardwareSummary } from "@/lib/mylai/hardware";
 import { newId } from "@/lib/mylai/ids";
-import { listModels, streamChat, type ChatMessage } from "@/lib/mylai/live";
+import { buildPrompt, newNonce, nothingLeft, type ChatBubble, type ChatDoc } from "@/lib/mylai/chat-context";
+import { titleFrom } from "@/lib/mylai/conversations";
+import { useConversations } from "./use-conversations";
+import { listModels, streamChat } from "@/lib/mylai/live";
 import { SimEngine, type EngineSnapshot, type LogEvent } from "@/lib/mylai/sim-engine";
 import { SimTrainer, type TrainSnapshot } from "@/lib/mylai/sim-trainer";
 import { TrainerError, getJob, startJob, stopJob } from "@/lib/mylai/trainer-client";
@@ -23,7 +26,7 @@ import { THEME_IDS, type ThemeId } from "@/lib/mylai/themes";
 export { THEME_IDS, type ThemeId } from "@/lib/mylai/themes";
 export interface LogLine { id: string; at: number; level: "info" | "warn" | "err"; text: string }
 export interface RunRecord { id: string; type: "inference" | "train"; date: string; model: string; method: string; dur: number; tokens: number; tps: number | null; loss: number | null; steps?: number; simulated: boolean; stopped?: boolean }
-export interface ChatBubble { id: string; role: "user" | "assistant"; content: string; stats?: { ttft: number; tps: number; sim: boolean } }
+export type { ChatBubble } from "@/lib/mylai/chat-context";
 export type SetupPhase = "browser" | "checking" | "need-python" | "python" | "engine" | "hardware" | "ready" | "unsupported" | "error";
 export interface SetupState { phase: SetupPhase; done: number; total: number; error: string | null }
 export interface ModelDownload { id: string; phase: string; done: number; total: number }
@@ -291,7 +294,16 @@ function useStore() {
     return () => clearInterval(id);
   }, [running, cfg.mode, pushEvents]);
 
-  const [msgs, setMsgs] = useState<ChatBubble[]>([]);
+  // Conversations are saved on this computer only. `activeId` null = a new chat not started yet.
+  const chats = useConversations();
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const activeRef = useRef<string | null>(null);
+  activeRef.current = activeId;
+  /** The conversation the model is answering in (it may not be the one on screen). */
+  const [busyConvId, setBusyConvId] = useState<string | null>(null);
+  const msgs = useMemo(() => chats.convs.find((c) => c.id === activeId)?.messages ?? [], [chats.convs, activeId]);
+  const busyConvRef = useRef<string | null>(null);
+  busyConvRef.current = busyConvId;
   const [busy, setBusy] = useState(false);
   // Read at once by sendChat, so two quick sends cannot both pass before the next render.
   const busyRef = useRef(false);
@@ -306,7 +318,9 @@ function useStore() {
     abortRef.current?.abort();
     abortRef.current = null;
     setBusy(false);
-  }, []);
+    setBusyConvId(null);
+    chats.flush();
+  }, [chats.flush]);
 
   const engineStopped = useRef(() => {});
   engineStopped.current = () => {
@@ -376,11 +390,12 @@ function useStore() {
 
   // ---------------------------------------------------------------- chat
   /** Returns true only when the message was accepted and added to the chat: the caller clears
-   *  its field only then, so text typed while the model is answering is never lost. */
-  const sendChat = useCallback((text: string): boolean => {
+   *  its field only then, so text typed while the model is answering is never lost.
+   *  The reply is written to the conversation it was asked in, whichever one is on screen. */
+  const sendChat = useCallback((text: string, docs: ChatDoc[] = []): boolean => {
     const prompt = text.trim();
     const T = Lref.current;
-    if (!prompt || busy || busyRef.current) return false;
+    if ((!prompt && !docs.length) || busy || busyRef.current) return false;
     if (!running) {
       toast(T("Avvia prima il motore dalla pagina Inferenza.", "Start the engine first from the Inference page."));
       return false;
@@ -388,11 +403,28 @@ function useStore() {
     if (cfg.mode === "sim" && !engRef.current) return false;
     busyRef.current = true;
     setBusy(true);
-    const history = [...msgs, { id: newId(), role: "user" as const, content: prompt }];
+    const current = chats.ref.current.find((c) => c.id === activeRef.current);
+    const question: ChatBubble = { id: newId(), role: "user", content: prompt, ...(docs.length ? { docs } : {}) };
+    const history = [...(current?.messages ?? []), question];
+    // What the model receives this turn, and what does not fit: shown under the message, never cut silently.
+    const plan = buildPrompt({ history, contextTokens: cfg.ctx, replyTokens: cfg.maxTok, nonce: newNonce() });
+    if (!nothingLeft(plan.left)) question.left = plan.left;
     const answerId = newId();
-    setMsgs([...history, { id: answerId, role: "assistant", content: "" }]);
-    const append = (chunk: string) => setMsgs((list) => list.map((m) => (m.id === answerId ? { ...m, content: m.content + chunk } : m)));
-    const finish = (stats?: ChatBubble["stats"]) => setMsgs((list) => list.map((m) => (m.id === answerId && stats ? { ...m, stats } : m)));
+    const answer: ChatBubble = { id: answerId, role: "assistant", content: "" };
+    const now = Date.now();
+    const convId = current?.id ?? newId();
+    if (current) chats.update(convId, (c) => ({ ...c, updatedAt: now, messages: [...c.messages, question, answer] }), true);
+    else {
+      chats.add({ id: convId, title: titleFrom(prompt, docs[0]?.name), titleEdited: false, createdAt: now, updatedAt: now, messages: [question, answer] });
+      setActiveId(convId);
+    }
+    setBusyConvId(convId);
+    const patch = (change: (m: ChatBubble) => ChatBubble, save = false) => chats.update(convId, (c) => ({ ...c, updatedAt: Date.now(), messages: c.messages.map((m) => (m.id === answerId ? change(m) : m)) }), save);
+    const append = (chunk: string) => patch((m) => ({ ...m, content: m.content + chunk }));
+    const finish = (stats?: ChatBubble["stats"]) => {
+      patch((m) => (stats ? { ...m, stats } : m), true);
+      setBusyConvId(null);
+    };
     if (cfg.mode === "sim") {
       const s = engRef.current!.snapshot();
       const reply = T(
@@ -432,8 +464,7 @@ function useStore() {
     };
     void (async () => {
     try {
-      const messages: ChatMessage[] = [{ role: "system", content: "You are a helpful assistant running locally inside the myLai desktop app. Answer in the language of the user, concisely." }, ...history.map((m) => ({ role: m.role, content: m.content }))];
-      await streamChat({ base: cfg.liveBase, model: apiModel, messages, temperature: cfg.temp, maxTokens: cfg.maxTok, signal: controller.signal, onToken: (d) => {
+      await streamChat({ base: cfg.liveBase, model: apiModel, messages: plan.messages, temperature: cfg.temp, maxTokens: cfg.maxTok, signal: controller.signal, onToken: (d) => {
         if (!first) first = performance.now();
         chars += d.length;
         append(d);
@@ -452,16 +483,30 @@ function useStore() {
         append("\n" + T("Il motore non ha risposto.", "The engine did not answer."));
         pushLog("err", String(error));
       }
+      finish();
     }
     abortRef.current = null;
     setBusy(false);
     })();
     return true;
-  }, [busy, running, msgs, cfg, simModel, apiModel, lang, pushLog]);
-  const newChat = useCallback(() => {
+  }, [busy, running, cfg, simModel, apiModel, lang, pushLog, chats.ref, chats.add, chats.update]);
+  /** A new, empty chat on screen. A reply still being written continues in its own conversation. */
+  const newChat = useCallback(() => setActiveId(null), []);
+  const openChat = useCallback((id: string) => setActiveId(id), []);
+  const renameChat = useCallback((id: string, title: string) => {
+    const next = title.replace(/\s+/g, " ").trim().slice(0, 120);
+    if (next) chats.update(id, (c) => ({ ...c, title: next, titleEdited: true }), true);
+  }, [chats.update]);
+  const deleteChat = useCallback((id: string) => {
+    if (busyConvRef.current === id) stopChat();
+    chats.remove(id);
+    if (activeRef.current === id) setActiveId(null);
+  }, [chats.remove, stopChat]);
+  const deleteAllChats = useCallback(() => {
     stopChat();
-    setMsgs([]);
-  }, [stopChat]);
+    chats.clear();
+    setActiveId(null);
+  }, [chats.clear, stopChat]);
 
   // ---------------------------------------------------------------- dataset
   const [ds, setDs] = useState<Dataset | null>(null);
@@ -615,7 +660,7 @@ function useStore() {
     appInfo, dsettings, setDsettings, python, engine, setEngine, hw, hwSummary, setup, runSetup, installPython, measure, measuring, installed, modelDl, downloadModel, cancelDownload,
     tokenSet, tokenStatus, saveToken, clearToken, keySet, keyStatus, saveKey, clearKey, updates, setUpdates, maximized, setAppInfo,
     running, starting, snap, hist, engRef, simModel, managed, apiModel, liveStats, startEngine, stopEngine,
-    msgs, busy, sendChat, stopChat, newChat,
+    msgs, busy, sendChat, stopChat, newChat, conversations: chats.convs, chatsReady: chats.ready, chatsSaved: chats.saved, activeId, busyConvId, openChat, renameChat, deleteChat, deleteAllChats,
     ds, setDs, dsErr, loadDataset,
     training, stopping, tSnap, tHist, tState, runMode, tm, startTrain, stopTrain, pickTrainModel,
   };
