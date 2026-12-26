@@ -47,17 +47,27 @@ beforeAll(async () => {
   const tests = resolve(__dirname, "../../trainer/tests");
   server = spawn(PYTHON, [resolve(__dirname, "../../trainer/server.py"), "--port", String(PORT), "--jobs", JOBS, "--key-file", join(tmpdir(), "mylai-guided-unused.key")], {
     env: { ...process.env, MYLAI_TRAINER_KEY: KEY, MYLAI_TRAINER_WORKER: join(tests, "fake_worker.py"), MYLAI_TRAINER_COMPARE_WORKER: join(tests, "fake_compare_worker.py"), FAKE_STEP_SECONDS: "0.05" },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
   });
-  for (let i = 0; i < 100; i++) {
+  let output = "";
+  let failure: string | null = null;
+  const capture = (chunk: Buffer) => { output = (output + chunk.toString().replaceAll(KEY, "[redacted]")).slice(-8000); };
+  server.stdout?.on("data", capture);
+  server.stderr?.on("data", capture);
+  server.on("error", (error) => { failure = error.message; });
+  server.on("exit", (code, signal) => { failure = `exit=${code}, signal=${signal}`; });
+  const deadline = Date.now() + 25000;
+  while (Date.now() < deadline) {
+    if (failure !== null) throw new Error(`the training service failed to start: ${failure}\n${output}`);
     try {
-      if ((await realFetch(BASE + "/health")).ok) return;
-    } catch {
-      await new Promise((r) => setTimeout(r, 100));
-    }
+      const response = await realFetch(BASE + "/health", { signal: AbortSignal.timeout(1000) });
+      if (response.ok && output.includes(`myLai training service on ${BASE}`)) return;
+    } catch { /* Retry only until the startup deadline; a request cannot hang the hook. */ }
+    await new Promise((r) => setTimeout(r, 100));
   }
-  throw new Error("the training service did not start");
-}, 20000);
+  server.kill();
+  throw new Error(`the training service did not become healthy within 25 seconds\n${output}`);
+}, 30000);
 afterAll(() => { server?.kill(); });
 
 beforeEach(() => {

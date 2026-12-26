@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -290,7 +290,8 @@ describe("agents: Claude Code", () => {
     const mine = process.env["ANTHROPIC_BASE_URL"];
     await agents.openTerminal(plan);
     expect(await until(() => existsSync(out) && readFileSync(out, "utf8").includes("key="))).toBe(true);
-    expect(readFileSync(out, "utf8").trim().split("\n")).toEqual([work, "http://127.0.0.1:8000", LOCAL_KEY, "glm-test", "headers=[]", "key=[]"]);
+    // macOS resolves /var to /private/var when the child reports its working directory.
+    expect(readFileSync(out, "utf8").trim().split("\n")).toEqual([realpathSync(work), "http://127.0.0.1:8000", LOCAL_KEY, "glm-test", "headers=[]", "key=[]"]);
     expect(process.env["ANTHROPIC_BASE_URL"]).toBe(mine);
     expect(existsSync(join(dir, ".claude"))).toBe(false);
     expect(readdirSync(dir).sort()).toEqual(["claude", "my project", "seen.txt", "xterm"]);
