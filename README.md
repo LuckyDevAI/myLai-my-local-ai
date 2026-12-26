@@ -41,14 +41,17 @@ the models that suit your machine, runs them locally and lets you fine-tune your
 
 ### Download
 
-Installers will appear on the [releases page](https://github.com/LuckyDevAI/myLai-my-local-ai/releases) after the first desktop release is published.
-No desktop release is published yet; the source-code ZIP is not an installer.
+Installers are on the [releases page](https://github.com/LuckyDevAI/myLai-my-local-ai/releases).
+The published release is **v0.1.0** (21 December 2026), for Windows and Linux; the macOS
+package is not published yet. The source-code ZIP on that page is not an installer.
+The code in this repository is version 0.1.1, which is not released yet: it requires a key for
+the training service, fixes a lost-message bug in Chat and moves to a supported Electron.
 
-| System | File |
-| --- | --- |
-| Windows 10/11 (64 bit) | `myLai-Setup-x.y.z.exe` (installer) or the `.zip` |
-| macOS (Apple Silicon) | `myLai-x.y.z-arm64.dmg` |
-| Linux (x86_64, arm64) | `.AppImage`, `.deb` or `.tar.gz` |
+| System | File | In v0.1.0 |
+| --- | --- | --- |
+| Windows 10/11 (64 bit) | `myLai.Setup.x.y.z.exe` (installer) or `myLai-x.y.z-win.zip` | yes |
+| macOS 13 or later (Apple Silicon) | `myLai-x.y.z-arm64.dmg` | not yet |
+| Linux (x86_64, arm64) | `.AppImage`, `.deb` or `.tar.gz` | yes |
 
 > **Unsigned builds, for now.** Until company code signing is added, your system will warn you.
 > Windows: *More info → Run anyway*. macOS: right-click the app → *Open*; if macOS says the app
@@ -70,11 +73,13 @@ myLai, star colibri too.
 
 ```bash
 pip install -r trainer/requirements.txt
-python trainer/server.py            # http://127.0.0.1:8090
+python trainer/server.py            # http://127.0.0.1:8090, shows the service key at start
 ```
 
-In myLai → Train choose "Training service". Contract: `POST /train`, `GET /train/{id}`,
-`POST /train/{id}/stop`. See [trainer/README.md](trainer/README.md) for a server (VPS) setup.
+In myLai → Train choose "Training service" and paste the key in "Service key". The service
+answers only requests that carry that key, from this computer's address and not from web pages
+(no CORS by default). Contract: `POST /train`, `GET /train/{id}`, `POST /train/{id}/stop`. See
+[trainer/README.md](trainer/README.md) for the key, the options and a server (VPS) setup.
 
 ### Build from source, contribute
 
@@ -103,15 +108,20 @@ modelli adatti alla tua macchina, li esegue in locale e ti permette di addestrar
 - **Addestra.** Caricamento del dataset (CSV, JSONL, JSON, TXT, MD), LoRA / QLoRA, parametri
   semplici e avanzati, configurazioni YAML, loss in tempo reale. L'addestramento reale usa il
   [servizio di addestramento](trainer/) facoltativo; senza, il run è una simulazione ed è
-  indicato come tale.
+  indicato come tale. Il servizio mostra una chiave all'avvio: va incollata in
+  Addestra → «Chiave del servizio». Risponde solo alle richieste con quella chiave e non alle
+  pagine web ([dettagli](trainer/README.md)).
 - **Privata.** Nessun account, nessun tracciamento, niente inviato a noi.
 - **50 lingue**, 14 temi (inclusa la collezione Gemello AGI), tutorial e aiuto integrati. Scegli i temi dal selettore compatto con ricerca nel menu a ingranaggio.
 
 ### Download
 
-Gli installer saranno disponibili nella [pagina delle release](https://github.com/LuckyDevAI/myLai-my-local-ai/releases)
-dopo la pubblicazione della prima versione desktop (vedi la tabella sopra).
-Non è ancora pubblicata una release desktop; lo ZIP del codice sorgente non è un installer.
+Gli installer sono nella [pagina delle release](https://github.com/LuckyDevAI/myLai-my-local-ai/releases)
+(vedi la tabella sopra). La release pubblicata è la **v0.1.0** (21 dicembre 2026), per Windows e
+Linux; il pacchetto macOS non è ancora pubblicato. Lo ZIP del codice sorgente in quella pagina
+non è un installer. Il codice di questo repository è la versione 0.1.1, non ancora rilasciata:
+richiede una chiave per il servizio di addestramento, corregge la perdita di messaggi nella Chat
+e passa a una versione supportata di Electron.
 
 > **Versioni non ancora firmate.** Finché non sarà aggiunta la firma aziendale, il sistema
 > mostrerà un avviso. Windows: *Ulteriori informazioni → Esegui comunque*. macOS: clic destro

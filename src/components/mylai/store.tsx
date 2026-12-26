@@ -15,7 +15,8 @@ import { listModels, streamChat, type ChatMessage } from "@/lib/mylai/live";
 import { SimEngine, type EngineSnapshot, type LogEvent } from "@/lib/mylai/sim-engine";
 import { SimTrainer, type TrainSnapshot } from "@/lib/mylai/sim-trainer";
 import { TrainerError, getJob, startJob, stopJob } from "@/lib/mylai/trainer-client";
-import { canSendToken } from "@/lib/mylai/trainer-rules";
+import { canSendKey, canSendToken } from "@/lib/mylai/trainer-rules";
+import { trainerErrorText } from "@/lib/mylai/trainer-errors";
 import { THEME_IDS, type ThemeId } from "@/lib/mylai/themes";
 
 // ---------------------------------------------------------------- types
@@ -132,6 +133,8 @@ function useStore() {
   const [modelDl, setModelDl] = useState<ModelDownload | null>(null);
   const [tokenStatus, setTokenStatus] = useState<TokenStatus | null>(null);
   const [memoryToken, setMemoryToken] = useState<string | null>(null);
+  const [keyStatus, setKeyStatus] = useState<TokenStatus | null>(null);
+  const [memoryKey, setMemoryKey] = useState<string | null>(null);
   const [updates, setUpdates] = useState<UpdateState | null>(null);
   const [maximized, setMaximized] = useState(false);
   const [measuring, setMeasuring] = useState(false);
@@ -209,6 +212,7 @@ function useStore() {
     void bridge.app.info().then(setAppInfo);
     void bridge.settings.get().then(setDsettings);
     void bridge.token.status().then(setTokenStatus);
+    void bridge.trainerKey?.status().then(setKeyStatus);
     void bridge.updates.get().then(setUpdates);
     void bridge.win.isMaximized().then(setMaximized);
     void runSetup();
@@ -248,6 +252,17 @@ function useStore() {
     else setMemoryToken(null);
   }, [bridge]);
 
+  // The training service key: encrypted by the desktop app; only in memory in a browser preview.
+  const keySet = bridge ? Boolean(keyStatus?.set) : Boolean(memoryKey);
+  const saveKey = useCallback(async (value: string) => {
+    if (bridge) setKeyStatus(await bridge.trainerKey.set(value));
+    else setMemoryKey(value.trim() || null);
+  }, [bridge]);
+  const clearKey = useCallback(async () => {
+    if (bridge) setKeyStatus(await bridge.trainerKey.clear());
+    else setMemoryKey(null);
+  }, [bridge]);
+
   // ---------------------------------------------------------------- inference
   const [running, setRunning] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -278,6 +293,11 @@ function useStore() {
 
   const [msgs, setMsgs] = useState<ChatBubble[]>([]);
   const [busy, setBusy] = useState(false);
+  // Read at once by sendChat, so two quick sends cannot both pass before the next render.
+  const busyRef = useRef(false);
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
   const chatTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const stopChat = useCallback(() => {
@@ -355,14 +375,18 @@ function useStore() {
   }, [cfg, simModel, apiModel, managed, bridge, addRun, pushLog, stopChat]);
 
   // ---------------------------------------------------------------- chat
-  const sendChat = useCallback(async (text: string) => {
+  /** Returns true only when the message was accepted and added to the chat: the caller clears
+   *  its field only then, so text typed while the model is answering is never lost. */
+  const sendChat = useCallback((text: string): boolean => {
     const prompt = text.trim();
     const T = Lref.current;
-    if (!prompt || busy) return;
+    if (!prompt || busy || busyRef.current) return false;
     if (!running) {
       toast(T("Avvia prima il motore dalla pagina Inferenza.", "Start the engine first from the Inference page."));
-      return;
+      return false;
     }
+    if (cfg.mode === "sim" && !engRef.current) return false;
+    busyRef.current = true;
     setBusy(true);
     const history = [...msgs, { id: newId(), role: "user" as const, content: prompt }];
     const answerId = newId();
@@ -370,9 +394,7 @@ function useStore() {
     const append = (chunk: string) => setMsgs((list) => list.map((m) => (m.id === answerId ? { ...m, content: m.content + chunk } : m)));
     const finish = (stats?: ChatBubble["stats"]) => setMsgs((list) => list.map((m) => (m.id === answerId && stats ? { ...m, stats } : m)));
     if (cfg.mode === "sim") {
-      const e = engRef.current;
-      if (!e) return setBusy(false);
-      const s = e.snapshot();
+      const s = engRef.current!.snapshot();
       const reply = T(
         `Questa è una risposta simulata: nessun modello ha letto «${prompt.slice(0, 80)}». Con ${simModel.name} il piano tiene ${fmtInt(s.hot, lang)} expert in VRAM, ${fmtInt(s.warm, lang)} in RAM e ${fmtInt(s.cold, lang)} su SSD, a circa ${s.tps.toFixed(1)} token al secondo. Per risposte vere scegli la modalità Motore reale nella pagina Inferenza.`,
         `This is a simulated answer: no model read "${prompt.slice(0, 80)}". With ${simModel.name} the plan keeps ${fmtInt(s.hot, lang)} experts in VRAM, ${fmtInt(s.warm, lang)} in RAM and ${fmtInt(s.cold, lang)} on SSD, at about ${s.tps.toFixed(1)} tokens per second. For real answers choose the Real engine mode on the Inference page.`,
@@ -393,7 +415,7 @@ function useStore() {
         }
         append((i ? " " : "") + (words[i++] ?? ""));
       }, delay);
-      return;
+      return true;
     }
     const controller = new AbortController();
     abortRef.current = controller;
@@ -408,6 +430,7 @@ function useStore() {
       setLiveStats({ tps, ttft: first ? first - t0 : 0, tokens: previousTokens + chars / 3.5 });
       setHist((h) => [...h, tps].slice(-160));
     };
+    void (async () => {
     try {
       const messages: ChatMessage[] = [{ role: "system", content: "You are a helpful assistant running locally inside the myLai desktop app. Answer in the language of the user, concisely." }, ...history.map((m) => ({ role: m.role, content: m.content }))];
       await streamChat({ base: cfg.liveBase, model: apiModel, messages, temperature: cfg.temp, maxTokens: cfg.maxTok, signal: controller.signal, onToken: (d) => {
@@ -432,6 +455,8 @@ function useStore() {
     }
     abortRef.current = null;
     setBusy(false);
+    })();
+    return true;
   }, [busy, running, msgs, cfg, simModel, apiModel, lang, pushLog]);
   const newChat = useCallback(() => {
     stopChat();
@@ -465,7 +490,7 @@ function useStore() {
   const [tState, setTState] = useState<"idle" | "running" | "done" | "stopped" | "error">("idle");
   const [runMode, setRunMode] = useState<"sim" | "live">("sim");
   const trRef = useRef<SimTrainer | null>(null);
-  const jobRef = useRef<{ id: string; base: string } | null>(null);
+  const jobRef = useRef<{ id: string; base: string; key: string | null } | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const tStart = useRef(0);
   const tm = TRAIN_MODELS.find((m) => m.id === tc.model) ?? TRAIN_MODELS[0]!;
@@ -511,6 +536,10 @@ function useStore() {
       setTraining(true);
       return true;
     }
+    if (keySet && !canSendKey(tc.trainBase)) {
+      toast.error(T(...trainerErrorText("insecure-key", tc.trainBase)));
+      return false;
+    }
     if (tokenSet && !canSendToken(tc.trainBase)) {
       toast.error(T("Il token non può viaggiare su una connessione non cifrata. Usa un indirizzo https o il servizio su questo computer.", "The token cannot travel over an unencrypted connection. Use an https address or the service on this computer."));
       return false;
@@ -519,8 +548,8 @@ function useStore() {
       const samples = ds.rows.map((r) => (tc.completionCol ? { prompt: String(r[tc.textCol] ?? ""), completion: String(r[tc.completionCol] ?? "") } : { text: String(r[tc.textCol] ?? "") }));
       const { mode: _mode, trainBase: _base, ...rest } = tc;
       const config = { ...rest, base_model: tm.hf, task: tm.task, target_modules: tm.targets };
-      const id = await startJob(tc.trainBase, config, samples, tokenSet ? { memory: memoryToken } : undefined);
-      jobRef.current = { id, base: tc.trainBase };
+      const id = await startJob(tc.trainBase, config, samples, { key: memoryKey, ...(tokenSet ? { token: { memory: memoryToken } } : {}) });
+      jobRef.current = { id, base: tc.trainBase, key: memoryKey };
       setTSnap(null);
       setTState("running");
       setTraining(true);
@@ -528,7 +557,7 @@ function useStore() {
       pollRef.current = setInterval(() => {
         const job = jobRef.current;
         if (!job) return;
-        getJob(job.base, job.id).then((s) => {
+        getJob(job.base, job.id, job.key).then((s) => {
           const snapNow: TrainSnapshot = { step: s.step, steps: s.steps, loss: s.loss ?? 0, val: s.val_loss ?? null, sps: s.sps ?? 0, eta: s.eta ?? 0, tokens: s.tokens ?? 0, vram: s.vram ?? 0, done: s.state === "done", progress: s.step / Math.max(1, s.steps), now: s.elapsed ?? 0 };
           setTSnap(snapNow);
           if (s.loss !== null && s.step > 0) setTHist((h) => (h.length && h.length >= s.step ? h : [...h, { l: s.loss ?? 0, v: s.val_loss ?? null }].slice(-240)));
@@ -538,15 +567,20 @@ function useStore() {
             finalizeTrain(snapNow, "error", false);
             toast.error(T("Addestramento interrotto da un errore del servizio.", "Training interrupted by a service error."));
           }
-        }).catch(() => pushLog("err", T("Il servizio di addestramento non risponde.", "The training service is not answering.")));
+        }).catch((error: unknown) => {
+          const code = error instanceof TrainerError ? error.code : "unreachable";
+          pushLog("err", code === "unauthorized" || code === "forbidden" ? T(...trainerErrorText(code, job.base)) : T("Il servizio di addestramento non risponde.", "The training service is not answering."));
+        });
       }, 1000);
       return true;
     } catch (error) {
       const code = error instanceof TrainerError ? error.code : "unreachable";
-      toast.error(code === "invalid-url" ? T("Indirizzo del servizio non valido.", "Invalid service address.") : code === "insecure-token" ? T("Token non inviato: connessione non cifrata.", "Token not sent: unencrypted connection.") : T(`Servizio di addestramento non raggiungibile su ${tc.trainBase}.`, `Training service not reachable on ${tc.trainBase}.`));
+      const text = T(...trainerErrorText(code, tc.trainBase, error instanceof TrainerError ? error.status : 0));
+      toast.error(text);
+      pushLog("err", text);
       return false;
     }
-  }, [ds, training, tc, tm, hwSummary, tokenSet, memoryToken, pushLog, finalizeTrain]);
+  }, [ds, training, tc, tm, hwSummary, tokenSet, memoryToken, keySet, memoryKey, pushLog, finalizeTrain]);
 
   /** Sim: stops at once. Real service: asks it to stop the job and waits for its confirmation. */
   const stopTrain = useCallback(async () => {
@@ -561,11 +595,13 @@ function useStore() {
     if (!job) return;
     setStopping(true);
     try {
-      await stopJob(job.base, job.id);
+      await stopJob(job.base, job.id, job.key);
       pushLog("info", T("Richiesta di arresto inviata al servizio.", "Stop request sent to the service."));
-    } catch {
+    } catch (error) {
       setStopping(false);
-      toast.error(T("Il servizio non ha ricevuto la richiesta di arresto: il job è ancora in corso.", "The service did not receive the stop request: the job is still running."));
+      const code = error instanceof TrainerError ? error.code : "unreachable";
+      const refused = code === "unauthorized" || code === "forbidden" || code === "insecure-key";
+      toast.error((refused ? T(...trainerErrorText(code, job.base)) + " " : "") + T("Il servizio non ha ricevuto la richiesta di arresto: il job è ancora in corso.", "The service did not receive the stop request: the job is still running."));
     }
   }, [runMode, finalizeTrain, pushLog]);
 
@@ -577,7 +613,7 @@ function useStore() {
   return {
     bridge, theme, setTheme, cfg, setCfg, set, tc, setTc, setT, runs, setRuns, logs, setLogs, pushLog, tutorialOpen, setTutorialOpen, closeTutorial, helpOpen, setHelpOpen,
     appInfo, dsettings, setDsettings, python, engine, setEngine, hw, hwSummary, setup, runSetup, installPython, measure, measuring, installed, modelDl, downloadModel, cancelDownload,
-    tokenSet, tokenStatus, saveToken, clearToken, updates, setUpdates, maximized, setAppInfo,
+    tokenSet, tokenStatus, saveToken, clearToken, keySet, keyStatus, saveKey, clearKey, updates, setUpdates, maximized, setAppInfo,
     running, starting, snap, hist, engRef, simModel, managed, apiModel, liveStats, startEngine, stopEngine,
     msgs, busy, sendChat, stopChat, newChat,
     ds, setDs, dsErr, loadDataset,

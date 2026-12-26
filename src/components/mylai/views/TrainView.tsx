@@ -1,12 +1,12 @@
 import { useMemo, useRef, useState } from "react";
-import { ChevronDown, Database, FileUp, Pencil, Play, RotateCcw, Save, Settings2, ShieldCheck, Sparkles, Square, Upload } from "lucide-react";
+import { ChevronDown, Database, FileUp, KeyRound, Pencil, Play, RotateCcw, Save, Settings2, ShieldCheck, Sparkles, Square, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/lib/i18n";
 import { DEFAULT_TRAIN, TRAIN_MODELS, trainVramGB, type TrainConfig, type TrainMethod } from "@/lib/mylai/catalog";
 import { downloadText, fmtGB, fmtInt } from "@/lib/mylai/format";
 import { trainFit } from "@/lib/mylai/hardware";
 import { plannedSteps } from "@/lib/mylai/sim-trainer";
-import { canSendToken } from "@/lib/mylai/trainer-rules";
+import { canSendKey, canSendToken } from "@/lib/mylai/trainer-rules";
 import { fromYaml, toYaml, type FlatValue } from "@/lib/mylai/yaml";
 import { useApp } from "../store";
 import { Field, LossChart, Range, Seg, Sel, Tile } from "../ui";
@@ -25,6 +25,7 @@ export function TrainView() {
   const [drag, setDrag] = useState(false);
   const [tokenInput, setTokenInput] = useState("");
   const [tokenOpen, setTokenOpen] = useState(false);
+  const [keyInput, setKeyInput] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const yamlRef = useRef<HTMLInputElement>(null);
   const hw = app.hwSummary;
@@ -37,6 +38,7 @@ export function TrainView() {
   const need = trainVramGB(tm, tc);
   const fit = trainFit(need, hw);
   const tokenBlocked = !sim && app.tokenSet && !canSendToken(tc.trainBase);
+  const keyBlocked = !sim && app.keySet && !canSendKey(tc.trainBase);
   const badge = training ? (app.stopping ? L("Arresto in corso…", "Stopping…") : L("In addestramento", "Training")) : app.tState === "done" ? L("Completato", "Finished") : app.tState === "stopped" ? L("Fermato", "Stopped") : ds ? L("Pronto", "Ready") : L("Non pronto", "Not ready");
 
   const start = async () => {
@@ -117,6 +119,27 @@ export function TrainView() {
                 <Seg label={L("Dove addestrare", "Where to train")} value={tc.mode} disabled={training} onChange={(v) => setT("mode", v)} options={[["sim", L("Simulazione", "Simulation")], ["live", L("Servizio di addestramento", "Training service")]]} />
                 {!sim ? <input className="inp min-w-56 flex-1" value={tc.trainBase} disabled={training} onChange={(e) => setT("trainBase", e.target.value)} placeholder="https://…" aria-label={L("Indirizzo del servizio di addestramento", "Training service address")} /> : null}
               </div>
+              {!sim ? (
+                <div className="mt-3 rounded-xl border border-border p-3">
+                  <div className="mb-1 flex flex-wrap items-center gap-2 text-sm font-medium">
+                    <KeyRound size={16} aria-hidden="true" />{L("Chiave del servizio", "Service key")}
+                    <span className={"badge" + (app.keySet ? " ok" : "")}>{app.keySet ? L("Impostata", "Set") : L("Non impostata", "Not set")}</span>
+                  </div>
+                  <p className="mb-2 text-xs text-muted-foreground">
+                    {L("Il servizio di addestramento accetta solo richieste con la sua chiave: la mostra all'avvio. Incollala qui.", "The training service accepts only requests that carry its key: it shows it at start. Paste it here.")}{" "}
+                    {app.bridge
+                      ? (app.keyStatus?.encryption ? L("Viene cifrata con il portachiavi del sistema operativo: non è mai scritta in chiaro e l'interfaccia non può rileggerla.", "It is encrypted with the operating system's keychain: it is never written in clear text and the interface cannot read it back.") : L("Su questo sistema non c'è un portachiavi: la chiave resta solo in memoria fino alla chiusura dell'app.", "This system has no keychain: the key stays only in memory until the app closes."))
+                      : L("Nell'anteprima la chiave resta solo in memoria e sparisce alla chiusura della pagina.", "In the preview the key stays only in memory and disappears when the page closes.")}
+                    {" "}{L("Viene inviata solo su connessioni cifrate (https) o al servizio su questo computer.", "It is sent only over encrypted connections (https) or to the service on this computer.")}
+                  </p>
+                  <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void app.saveKey(keyInput).then(() => setKeyInput("")); }}>
+                    <input className="inp min-w-48 flex-1" type="password" autoComplete="off" spellCheck={false} value={keyInput} disabled={training} placeholder={app.keySet ? L("Incolla una nuova chiave per sostituirla", "Paste a new key to replace it") : L("Incolla la chiave del servizio", "Paste the service key")} aria-label={L("Chiave del servizio di addestramento", "Training service key")} onChange={(e) => setKeyInput(e.target.value)} />
+                    <button type="submit" className="btn" disabled={training || !keyInput.trim()}>{L("Salva la chiave", "Save key")}</button>
+                    {app.keySet ? <button type="button" className="btn ghost" disabled={training} onClick={() => void app.clearKey()}>{L("Rimuovi la chiave", "Remove key")}</button> : null}
+                  </form>
+                </div>
+              ) : null}
+              {keyBlocked ? <div className="warnbox mt-3">{L("Questo indirizzo non è cifrato: la chiave non verrà inviata e l'avvio è bloccato. Usa https, oppure il servizio su questo computer.", "This address is not encrypted: the key will not be sent and the start is blocked. Use https, or the service on this computer.")}</div> : null}
               {tokenBlocked ? <div className="warnbox mt-3">{L("Questo indirizzo non è cifrato: il token non verrà inviato e l'avvio è bloccato. Usa https, oppure il servizio su questo computer.", "This address is not encrypted: the token will not be sent and the start is blocked. Use https, or the service on this computer.")}</div> : null}
             </section>
 
@@ -213,7 +236,7 @@ export function TrainView() {
             {fit === "cpu" ? <div className="warnbox mt-3">{L("Senza abbastanza VRAM il run userebbe la CPU: funziona, ma è lento.", "Without enough VRAM the run would use the CPU: it works, but slowly.")}</div> : null}
             <div className="mt-4">
               {!training
-                ? <button type="button" className="btn full" disabled={!ds || tokenBlocked} onClick={() => void start()}><Play size={16} aria-hidden="true" />{!ds ? L("Scegli un dataset", "Choose a dataset") : sim ? L("Avvia la simulazione", "Start the simulation") : L("Avvia l'addestramento", "Start training")}</button>
+                ? <button type="button" className="btn full" disabled={!ds || tokenBlocked || keyBlocked} onClick={() => void start()}><Play size={16} aria-hidden="true" />{!ds ? L("Scegli un dataset", "Choose a dataset") : sim ? L("Avvia la simulazione", "Start the simulation") : L("Avvia l'addestramento", "Start training")}</button>
                 : <button type="button" className="btn stop full" disabled={app.stopping} onClick={() => void app.stopTrain()}><Square size={15} aria-hidden="true" />{app.stopping ? L("Arresto in corso…", "Stopping…") : L("Ferma", "Stop")}</button>}
             </div>
           </div></div>

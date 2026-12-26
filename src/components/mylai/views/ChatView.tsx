@@ -15,10 +15,11 @@ export function ChatView() {
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [app.msgs]);
+  // The field is emptied only when the message was really accepted: text typed while the model
+  // is still answering (or while the engine is stopped) stays where it is.
   const send = () => {
     if (voiceBusy) return;
-    void app.sendChat(input);
-    if (app.running) setInput("");
+    if (app.sendChat(input)) setInput("");
   };
   const sim = app.cfg.mode === "sim";
   return (
@@ -55,7 +56,11 @@ export function ChatView() {
         <VoiceInput onText={(text) => setInput((previous) => previous.trim() ? `${previous.trimEnd()} ${text}` : text)} onBusy={setVoiceBusy} />
         <div className="composer">
           <textarea className="inp" value={input} aria-label={L("Messaggio", "Message")} placeholder={L("Scrivi un messaggio… (Invio per inviare)", "Write a message… (Enter to send)")} onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
+            onKeyDown={(e) => {
+              // Enter that confirms an IME composition (Japanese, Chinese, Korean…) is not a send.
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+            }} />
           <button type="button" className="btn" disabled={voiceBusy || app.busy || !input.trim()} onClick={send}>{L("Invia", "Send")}</button>
         </div>
       </div>

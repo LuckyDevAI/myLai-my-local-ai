@@ -9,21 +9,34 @@ on your own server.
     GET  /train/{id}        -> {"step", "steps", "loss", "val_loss", "sps", "eta", "tokens",
                                 "vram", "elapsed", "state": "queued|running|done|stopped|error"}
     POST /train/{id}/stop   stops the job (its process is terminated) -> the job's status
-    GET  /health            -> {"ok": true}
+    GET  /health            -> {"ok": true}   (no key needed, reveals nothing else)
+
+Who may call it:
+  * every route except OPTIONS and /health needs the service key: `Authorization: Bearer <key>`.
+    The key comes from MYLAI_TRAINER_KEY or from the key file (--key-file); when neither exists
+    one is generated, saved in a file only this user can read and shown once at start.
+  * the Host header must name this computer (or a name added with --allow-host): a web page
+    that points its own domain at 127.0.0.1 (DNS rebinding) is refused with 403.
+  * a request that carries an Origin header (a web page) is refused with 403 unless that exact
+    origin was allowed with --allow-origin. No CORS header is sent otherwise.
 
 The Hugging Face token arrives in the `X-HF-Token` header, is handed to the training process
-through its environment and is never written to disk or to the logs.
+through its environment and is never written to disk or to the logs. Neither is the service key.
 
 This file uses only the Python standard library; the training itself runs in a separate
 process (train_worker.py), so stopping a job really stops the work and frees the GPU.
 
-Usage:  python server.py [--host 127.0.0.1] [--port 8090] [--jobs DIR] [--allow-origin ORIGIN]
+Usage:  python server.py [--host 127.0.0.1] [--port 8090] [--jobs DIR] [--key-file FILE]
+                         [--allow-host NAME ...] [--allow-origin ORIGIN ...]
 """
 import argparse
+import hmac
 import json
 import os
 import re
+import secrets
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -36,7 +49,63 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_BODY = 512 * 1024 * 1024
 JOBS = {}
 LOCK = threading.Lock()
-SETTINGS = {"jobs_dir": None, "allow_origin": "*"}
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+MIN_KEY_LENGTH = 16
+SETTINGS = {"jobs_dir": None, "key": None, "hosts": set(LOOPBACK_HOSTS), "origins": set()}
+
+
+def default_key_file():
+    return os.path.join(os.path.expanduser("~"), ".mylai", "trainer.key")
+
+
+def load_key(key_file, environ=None):
+    """(key, source): from MYLAI_TRAINER_KEY, else from the key file, else newly generated and saved.
+
+    The file is created for this user only (0600, folder 0700). The key is never logged."""
+    environ = os.environ if environ is None else environ
+    key = (environ.get("MYLAI_TRAINER_KEY") or "").strip()
+    if key:
+        source = "env"
+    else:
+        try:
+            with open(key_file, encoding="utf-8") as handle:
+                key = handle.read().strip()
+        except FileNotFoundError:
+            key = ""
+        if key:
+            source = "file"
+            if os.name != "nt" and stat.S_IMODE(os.stat(key_file).st_mode) & 0o077:
+                os.chmod(key_file, 0o600)      # was readable by others: close it
+        else:
+            key = secrets.token_urlsafe(32)
+            folder = os.path.dirname(os.path.abspath(key_file))
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(key + "\n")
+            if os.name != "nt":
+                os.chmod(key_file, 0o600)
+            source = "generated"
+    if len(key) < MIN_KEY_LENGTH or not key.isascii() or any(c.isspace() for c in key):
+        raise ValueError("the service key must be at least %d characters, ASCII, without spaces" % MIN_KEY_LENGTH)
+    return key, source
+
+
+def host_name(header):
+    """The host part of a Host header, lowercased, without port or IPv6 brackets ('' when malformed)."""
+    value = (header or "").strip().lower()
+    match = re.fullmatch(r"\[([0-9a-f:.]+)\](?::\d+)?|([a-z0-9.-]+)(?::\d+)?", value)
+    if not match:
+        return ""
+    return (match.group(1) or match.group(2)).rstrip(".")
+
+
+def normalize_origin(value):
+    """scheme://host[:port], lowercased; raises ValueError for '*', 'null' or anything that is not one origin."""
+    origin = (value or "").strip().lower().rstrip("/")
+    if not re.fullmatch(r"https?://(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d+)?", origin):
+        raise ValueError("an origin looks like https://app.example.com (no path, never '*'): %r" % value)
+    return origin
 
 
 def worker_command(job_dir):
@@ -133,30 +202,64 @@ def stop_job(job):
 class Handler(BaseHTTPRequestHandler):
     server_version = "myLaiTrainer/1"
 
-    def log_message(self, fmt, *args):   # request lines only: headers (the token) are never logged
+    def log_message(self, fmt, *args):   # request lines only: headers (token, service key) are never logged
         sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
 
-    def _send(self, code, body=None):
+    def _send(self, code, body=None, cors=True, extra=None):
         data = json.dumps(body if body is not None else {}).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Access-Control-Allow-Origin", SETTINGS["allow_origin"])
-        self.send_header("Access-Control-Allow-Headers", "content-type, x-hf-token")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Cache-Control", "no-store")
+        for name, value in (extra or {}).items():
+            self.send_header(name, value)
+        origin = self.headers.get("Origin")
+        if cors and origin and origin.strip().lower().rstrip("/") in SETTINGS["origins"]:
+            # Only for an origin the owner allowed explicitly, and only that one: never "*".
+            self.send_header("Access-Control-Allow-Origin", origin.strip())
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Headers", "authorization, content-type, x-hf-token")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Max-Age", "600")
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def _allowed(self, needs_key):
+        """Host, then Origin, then the key. Sends the refusal itself and returns False."""
+        self.close_connection = True       # one request per connection: a refused body is never read
+        if host_name(self.headers.get("Host")) not in SETTINGS["hosts"]:
+            self._send(403, {"error": "host not allowed"}, cors=False)
+            return False
+        origin = self.headers.get("Origin")
+        if origin is not None and origin.strip().lower().rstrip("/") not in SETTINGS["origins"]:
+            self._send(403, {"error": "origin not allowed"}, cors=False)
+            return False
+        if needs_key:
+            scheme, _, given = (self.headers.get("Authorization") or "").strip().partition(" ")
+            given = given.strip().encode("utf-8", "replace")
+            expected = SETTINGS["key"].encode("utf-8")
+            # Constant-time comparison, done even when the scheme is wrong.
+            if not (hmac.compare_digest(given, expected) and scheme.lower() == "bearer"):
+                self._send(401, {"error": "service key missing or wrong"}, extra={"WWW-Authenticate": "Bearer"})
+                return False
+        return True
 
     def _job(self, job_id):
         with LOCK:
             return JOBS.get(job_id)
 
     def do_OPTIONS(self):
-        self._send(204)
+        if self._allowed(needs_key=False):
+            self._send(200)
 
     def do_GET(self):
         if self.path == "/health":
-            return self._send(200, {"ok": True, "jobs": len(JOBS)})
+            if self._allowed(needs_key=False):
+                self._send(200, {"ok": True})
+            return
+        if not self._allowed(needs_key=True):
+            return
         match = re.fullmatch(r"/train/([A-Za-z0-9_-]+)", self.path)
         job = self._job(match.group(1)) if match else None
         if not job:
@@ -164,6 +267,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, job_status(job))
 
     def do_POST(self):
+        if not self._allowed(needs_key=True):
+            return
         match = re.fullmatch(r"/train/([A-Za-z0-9_-]+)/stop", self.path)
         if match:
             job = self._job(match.group(1))
@@ -188,15 +293,33 @@ def main(argv=None):
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this computer only)")
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--jobs", default=os.path.join(tempfile.gettempdir(), "mylai-trainer-jobs"), help="folder for job files and adapters")
-    parser.add_argument("--allow-origin", default="*", help="browser origin allowed to call the service")
+    parser.add_argument("--key-file", default=default_key_file(), help="file holding the service key (created when missing; MYLAI_TRAINER_KEY wins over it)")
+    parser.add_argument("--allow-host", action="append", default=[], metavar="NAME", help="extra host name or address clients use to reach the service (repeatable). Default: this computer only")
+    parser.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN", help="exact browser origin allowed to call the service, e.g. https://app.example.com (repeatable). Default: none")
     args = parser.parse_args(argv)
-    SETTINGS["jobs_dir"] = os.path.abspath(args.jobs)
-    SETTINGS["allow_origin"] = args.allow_origin
+    try:
+        origins = {normalize_origin(o) for o in args.allow_origin}
+        hosts = set(LOOPBACK_HOSTS)
+        for name in args.allow_host:
+            parsed = host_name(name)
+            if not parsed:
+                raise ValueError("not a host name or address: %r" % name)
+            hosts.add(parsed)
+        key, source = load_key(args.key_file)
+    except ValueError as error:
+        parser.error(str(error))
+    SETTINGS.update(jobs_dir=os.path.abspath(args.jobs), key=key, hosts=hosts, origins=origins)
     os.makedirs(SETTINGS["jobs_dir"], exist_ok=True)
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)
     print("myLai training service on http://%s:%d  (jobs in %s)" % (args.host, args.port, SETTINGS["jobs_dir"]), flush=True)
-    if args.host not in ("127.0.0.1", "localhost", "::1"):
-        print("Listening beyond this computer: put it behind HTTPS and a private network or an authenticating proxy.", flush=True)
+    if source == "env":
+        print("Service key: taken from MYLAI_TRAINER_KEY.", flush=True)
+    else:
+        print("Service key (%s %s):\n\n    %s\n\nPaste it in myLai > Train > Service key." % ("saved in" if source == "generated" else "read from", args.key_file, key), flush=True)
+    print("Accepted Host names: %s" % ", ".join(sorted(hosts)), flush=True)
+    print("Allowed browser origins: %s" % (", ".join(sorted(origins)) or "none"), flush=True)
+    if args.host not in LOOPBACK_HOSTS:
+        print("Listening beyond this computer: put it behind HTTPS, and add the name clients use with --allow-host.", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

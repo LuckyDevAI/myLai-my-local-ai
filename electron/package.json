@@ -1,7 +1,7 @@
 {
   "name": "mylai",
   "productName": "myLai",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "myLai (my Local AI): run and train AI models on your own computer",
   "author": "Apprentice Technology",
   "license": "Apache-2.0",
@@ -15,11 +15,14 @@
     "test:engine": "node test/engine-e2e.cjs"
   },
   "dependencies": {
-    "electron-updater": "^6.3.9"
+    "electron-updater": "6.8.11"
+  },
+  "overrides": {
+    "electron-updater": { "semver": "^7.8.6" }
   },
   "devDependencies": {
-    "electron": "^33.2.1",
-    "electron-builder": "^25.1.8"
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
   },
   "build": {
     "appId": "technology.apprentice.mylai",

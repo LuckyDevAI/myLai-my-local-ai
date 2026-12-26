@@ -1,7 +1,7 @@
 /**
- * Where the Hugging Face token may travel: only on an encrypted connection (https) or to this
+ * Where the secrets (the Hugging Face token and the training service key) may travel: only on an encrypted connection (https) or to this
  * same computer (loopback). Over plain http to another machine it would cross the network in
- * clear text, so it is never sent there.
+ * clear text, so they are never sent there.
  */
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
@@ -22,3 +22,6 @@ export const canSendToken = (base: string) => {
   const checked = checkTrainerBase(base);
   return checked.ok && checked.secure;
 };
+
+/** The training service key follows the same rule as the token. */
+export const canSendKey = canSendToken;

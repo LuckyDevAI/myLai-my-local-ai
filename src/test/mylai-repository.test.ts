@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { APP_REPO } from "@/lib/mylai/app-config";
+import { APP_REPO, APP_VERSION } from "@/lib/mylai/app-config";
 
 describe("myLai GitHub repository", () => {
   it("uses the owner's actual repository for the interface, desktop updates and releases", () => {
@@ -15,5 +15,9 @@ describe("myLai GitHub repository", () => {
     const readme = readFileSync(path.join(root, "README.md"), "utf8");
     expect(readme).toContain(`https://github.com/${expected.owner}/${expected.repo}/releases`);
     expect(readme).not.toContain("https://github.com/LuckydevAi/mylai/");
+  });
+  it("shows in the interface the same version the desktop app is built with", () => {
+    const desktop = JSON.parse(readFileSync(path.resolve(__dirname, "../../electron/package.json"), "utf8"));
+    expect(APP_VERSION).toBe(desktop.version);
   });
 });

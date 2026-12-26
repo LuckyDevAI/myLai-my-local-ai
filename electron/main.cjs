@@ -81,7 +81,7 @@ const server = http.createServer(async (req, res) => {
 
 // ---------------------------------------------------------------- state
 let win = null;
-let settings, vault, runtime, updates, voice;
+let settings, vault, keyVault, runtime, updates, voice;
 const dirs = () => {
   const data = app.getPath("userData");
   return {
@@ -205,7 +205,14 @@ const handlers = {
   "token.status": () => vault.status(),
   "token.set": (token) => vault.set(token),
   "token.clear": () => vault.clear(),
-  "trainer.request": (request) => trainerRequest({ ...request, token: request && request.withToken ? vault.read() : null }),
+  "trainerKey.status": () => keyVault.status(),
+  "trainerKey.set": (key) => keyVault.set(key),
+  "trainerKey.clear": () => keyVault.clear(),
+  // The interface never supplies secrets: the key and the token come only from the vaults.
+  "trainer.request": async (request) => {
+    const { base, method, path: route, body } = request || {};
+    return trainerRequest({ base, method, path: route, body, key: await keyVault.read(), token: request && request.withToken ? await vault.read() : null });
+  },
   "updates.get": () => updates.get(),
   "updates.check": () => updates.check(),
   "updates.download": () => updates.download(),
@@ -284,6 +291,7 @@ app.on("window-all-closed", () => app.quit());
 app.whenReady().then(() => {
   settings = new Settings(app.getPath("userData"));
   vault = new TokenVault(app.getPath("userData"), safeStorage);
+  keyVault = new TokenVault(app.getPath("userData"), safeStorage, "trainer-key.bin");
   const voiceDir = path.join(app.getPath("userData"), "voice");
   fs.mkdirSync(voiceDir, { recursive: true });
   const voiceScript = path.join(voiceDir, "mylai_voice.py");

@@ -23,6 +23,8 @@ export interface DesktopBridge {
   models: { installed(): Promise<{ id: string; dir: string }[]>; install(id: string): Promise<{ modelId: string; models: { id: string; dir: string }[] }>; cancelInstall(): Promise<boolean> };
   serve: { status(): Promise<ServeStatus>; start(options: { modelId: string; ctx?: number }): Promise<ServeStatus>; stop(): Promise<boolean>; logs(): Promise<string[]> };
   token: { status(): Promise<TokenStatus>; set(token: string): Promise<TokenStatus>; clear(): Promise<TokenStatus> };
+  /** The training service key: kept encrypted by the desktop app, never readable from the interface. */
+  trainerKey: { status(): Promise<TokenStatus>; set(key: string): Promise<TokenStatus>; clear(): Promise<TokenStatus> };
   trainer: { request(request: { base: string; method: string; path: string; body?: unknown; withToken?: boolean }): Promise<TrainerResponse> };
   voice: { status(): Promise<{ ready: boolean; busy: boolean; model: string }>; install(): Promise<{ ready: boolean; busy: boolean; model: string }>; transcribe(audio: ArrayBuffer): Promise<{ text: string; language: string }>; cancel(): Promise<void> };
   updates: { get(): Promise<UpdateState>; check(): Promise<UpdateState>; download(): Promise<UpdateState>; install(): Promise<void> };

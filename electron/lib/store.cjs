@@ -1,4 +1,4 @@
-// Settings and the encrypted Hugging Face token, both in the user's data folder.
+// Settings and the encrypted secrets (Hugging Face token, training service key), in the user's data folder.
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -27,46 +27,60 @@ class Settings {
   }
 }
 
-/** The token is encrypted with the operating system's keychain (Electron safeStorage).
- *  Where no keychain is available it is kept in memory for this session only: never in clear text on disk. */
+/** One secret per vault (the Hugging Face token, the training service key), each in its own file.
+ *  The value is encrypted with the operating system's keychain (Electron safeStorage, asynchronous
+ *  API: the synchronous one is deprecated since Electron 45). Where no keychain is available it is
+ *  kept in memory for this session only: never in clear text on disk. */
 class TokenVault {
-  constructor(dir, safeStorage) {
-    this.file = path.join(dir, "hf-token.bin");
+  constructor(dir, safeStorage, name = "hf-token.bin") {
+    this.file = path.join(dir, name);
     this.safeStorage = safeStorage;
     this.memory = null;
   }
-  canEncrypt() {
+  async canEncrypt() {
     try {
-      return Boolean(this.safeStorage && this.safeStorage.isEncryptionAvailable());
+      return Boolean(this.safeStorage && (await this.safeStorage.isAsyncEncryptionAvailable()));
     } catch {
       return false;
     }
   }
-  status() {
-    return { set: Boolean(this.memory) || fs.existsSync(this.file), persisted: fs.existsSync(this.file), encryption: this.canEncrypt() };
+  async status() {
+    const persisted = fs.existsSync(this.file);
+    return { set: Boolean(this.memory) || persisted, persisted, encryption: await this.canEncrypt() };
   }
-  set(token) {
+  async write(value) {
+    const encrypted = await this.safeStorage.encryptStringAsync(value);
+    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const tmp = this.file + ".tmp";
+    fs.writeFileSync(tmp, encrypted, { mode: 0o600 });
+    fs.renameSync(tmp, this.file);
+  }
+  async set(token) {
     const value = String(token || "").trim();
     if (!value) return this.clear();
-    if (this.canEncrypt()) {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file, this.safeStorage.encryptString(value), { mode: 0o600 });
+    if (await this.canEncrypt()) {
+      await this.write(value);
       this.memory = null;
     } else {
+      fs.rmSync(this.file, { force: true });
       this.memory = value;
     }
     return this.status();
   }
-  clear() {
+  async clear() {
     this.memory = null;
     fs.rmSync(this.file, { force: true });
     return this.status();
   }
   /** Main process only: never sent to the interface. */
-  read() {
+  async read() {
     if (this.memory) return this.memory;
     try {
-      return this.safeStorage.decryptString(fs.readFileSync(this.file));
+      const { result, shouldReEncrypt } = await this.safeStorage.decryptStringAsync(fs.readFileSync(this.file));
+      if (!result) return null;
+      // The operating system rotated its key: store the secret again under the new one.
+      if (shouldReEncrypt) await this.write(result).catch(() => {});
+      return result;
     } catch {
       return null;
     }
