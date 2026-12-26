@@ -32,6 +32,9 @@ const agents = require("../../electron/lib/agents.cjs") as {
 const temp = () => mkdtempSync(join(tmpdir(), "mylai-agents-"));
 const until = async (check: () => boolean) => { for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 50)); return check(); };
 const BASE = "http://127.0.0.1:8000/v1";
+// Tests that put real files on PATH follow the PATH rules of the system they run on (";" and drive letters on Windows).
+const WIN = process.platform === "win32";
+const HOST = WIN ? "win32" : "linux";
 
 // The machine running the tests may itself be set up for Claude Code or a gateway: none of it may reach these tests.
 const AMBIENT = /^(ANTHROPIC_|CLAUDE_|AWS_BEARER_TOKEN_BEDROCK$|CLINE_)/;
@@ -91,20 +94,20 @@ describe("agents: Claude Code", () => {
   it("is not shown as ready when it is not installed or when its settings file would win", () => {
     const home = temp();
     const system = noSystem();
-    expect(agents.claudeStatus({ env: { PATH: home }, platform: "linux", home, system })).toEqual({ installed: false, path: null, block: null });
+    expect(agents.claudeStatus({ env: { PATH: home }, platform: HOST, home, system })).toEqual({ installed: false, path: null, block: null });
     writeFileSync(join(home, "claude"), "#!/bin/sh\n");
     chmodSync(join(home, "claude"), 0o755);
-    expect(agents.claudeStatus({ env: { PATH: home }, platform: "linux", home, system })).toMatchObject({ installed: true, path: join(home, "claude"), block: null });
+    expect(agents.claudeStatus({ env: { PATH: home }, platform: HOST, home, system })).toMatchObject({ installed: true, path: join(home, "claude"), block: null });
     mkdirSync(join(home, ".claude"));
     const settings = join(home, ".claude", "settings.json");
     writeFileSync(settings, JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.com", OTHER: "1" }, apiKeyHelper: "/bin/key" }));
     const before = readFileSync(settings, "utf8");
-    expect(agents.claudeStatus({ env: { PATH: home }, platform: "linux", home, system }).block).toBe(`agent-overridden: ${settings} (env.ANTHROPIC_BASE_URL, apiKeyHelper)`);
+    expect(agents.claudeStatus({ env: { PATH: home }, platform: HOST, home, system }).block).toBe(`agent-overridden: ${settings} (env.ANTHROPIC_BASE_URL, apiKeyHelper)`);
     // Read only: the user's file is never changed.
     expect(readFileSync(settings, "utf8")).toBe(before);
     // CLAUDE_CONFIG_DIR moves the user's file.
     const other = temp();
-    expect(agents.claudeStatus({ env: { PATH: home, CLAUDE_CONFIG_DIR: other }, platform: "linux", home, system }).block).toBeNull();
+    expect(agents.claudeStatus({ env: { PATH: home, CLAUDE_CONFIG_DIR: other }, platform: HOST, home, system }).block).toBeNull();
   });
 
   describe("settings of the chosen folder and of the system", () => {
@@ -240,7 +243,8 @@ describe("agents: Claude Code", () => {
     });
   });
 
-  it("builds a terminal start with the variables for that window only and no shell", () => {
+  // A Linux terminal is looked up on a ":"-separated PATH, which cannot hold a Windows folder.
+  it.skipIf(WIN)("builds a Linux terminal start with the variables for that window only and no shell", () => {
     const vars = agents.claudeEnv("http://127.0.0.1:8000", "glm-test");
     const dir = temp();
     writeFileSync(join(dir, "xterm"), "#!/bin/sh\n");
@@ -255,7 +259,15 @@ describe("agents: Claude Code", () => {
     expect(linux.options.env["ANTHROPIC_API_KEY"]).toBeUndefined();
     expect(parent.ANTHROPIC_API_KEY).toBe("sk-real");
     expect(() => agents.terminalPlan({ program: "claude", vars, cwd: "/w", platform: "linux", env: { PATH: "/nonexistent" }, scriptDir: dir })).toThrow("no-terminal");
+    const headers = agents.terminalPlan({ program: "/usr/bin/claude", vars, unset: agents.CLAUDE_UNSET, cwd: "/w", platform: "linux", env: { ...parent, ANTHROPIC_CUSTOM_HEADERS: "Authorization: Bearer real", CLAUDE_CODE_USE_BEDROCK: "1" }, scriptDir: dir });
+    expect(headers.options.env["ANTHROPIC_CUSTOM_HEADERS"]).toBeUndefined();
+    expect(headers.options.env["CLAUDE_CODE_USE_BEDROCK"]).toBeUndefined();
+    expect(headers.args).toEqual(expect.arrayContaining(["-u", "ANTHROPIC_CUSTOM_HEADERS"]));
+  });
 
+  it("builds the Windows and macOS terminal starts with the variables for that window only and no shell", () => {
+    const vars = agents.claudeEnv("http://127.0.0.1:8000", "glm-test");
+    const dir = temp();
     const win = agents.terminalPlan({ program: "claude", vars, unset: agents.CLAUDE_UNSET, cwd: "C:\\work", platform: "win32", env: { ComSpec: "C:\\Windows\\System32\\cmd.exe", ANTHROPIC_API_KEY: "sk-real" }, scriptDir: dir });
     expect(win).toMatchObject({ file: "C:\\Windows\\System32\\cmd.exe", args: ["/d", "/k", "claude"] });
     expect(win.options).toMatchObject({ cwd: "C:\\work", shell: false, detached: true });
@@ -268,14 +280,11 @@ describe("agents: Claude Code", () => {
     expect(mac.script?.content).toContain("export ANTHROPIC_MODEL='a'\\''b'");
     expect(mac.script?.content).toContain("unset ANTHROPIC_API_KEY");
     expect(mac.script?.content).toContain("unset ANTHROPIC_CUSTOM_HEADERS");
-    const headers = agents.terminalPlan({ program: "/usr/bin/claude", vars, unset: agents.CLAUDE_UNSET, cwd: "/w", platform: "linux", env: { ...parent, ANTHROPIC_CUSTOM_HEADERS: "Authorization: Bearer real", CLAUDE_CODE_USE_BEDROCK: "1" }, scriptDir: dir });
-    expect(headers.options.env["ANTHROPIC_CUSTOM_HEADERS"]).toBeUndefined();
-    expect(headers.options.env["CLAUDE_CODE_USE_BEDROCK"]).toBeUndefined();
-    expect(headers.args).toEqual(expect.arrayContaining(["-u", "ANTHROPIC_CUSTOM_HEADERS"]));
     expect(mac.script?.content.trim().endsWith("exec '/opt/claude'")).toBe(true);
   });
 
-  it("really starts the program in the chosen folder with the variables, and leaves this process and the home folder untouched", async () => {
+  // Stand-in programs written as sh scripts: POSIX systems only.
+  it.skipIf(WIN)("really starts the program in the chosen folder with the variables, and leaves this process and the home folder untouched", async () => {
     const dir = temp();
     const work = join(dir, "my project");
     mkdirSync(work);
@@ -311,9 +320,10 @@ describe("agents: Cline", () => {
   };
 
   it("finds the file where Cline keeps it", () => {
-    expect(agents.clineFile({ env: {}, home: "/h" })).toBe("/h/.cline/data/settings/providers.json");
-    expect(agents.clineFile({ env: { CLINE_DIR: "/c" }, home: "/h" })).toBe("/c/data/settings/providers.json");
-    expect(agents.clineFile({ env: { CLINE_DATA_DIR: "/d" }, home: "/h" })).toBe("/d/settings/providers.json");
+    // Joined the way the running system writes paths (backslashes on Windows).
+    expect(agents.clineFile({ env: {}, home: "/h" })).toBe(join("/h", ".cline", "data", "settings", "providers.json"));
+    expect(agents.clineFile({ env: { CLINE_DIR: "/c" }, home: "/h" })).toBe(join("/c", "data", "settings", "providers.json"));
+    expect(agents.clineFile({ env: { CLINE_DATA_DIR: "/d" }, home: "/h" })).toBe(join("/d", "settings", "providers.json"));
   });
 
   it("planning shows the change and writes nothing", () => {
@@ -339,8 +349,11 @@ describe("agents: Cline", () => {
     expect(agents.clineStatus({ base: BASE, env: { PATH: "/nonexistent" }, platform: "linux", home })).toMatchObject({ connected: true, model: "glm-test", backup: true, installed: false });
     const backup = file + ".mylai-backup";
     expect(readFileSync(backup, "utf8")).toBe(text);
-    expect(statSync(backup).mode & 0o777).toBe(0o600);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // Permission bits exist on POSIX systems only; on Windows the user's profile folder is what keeps others out.
+    if (!WIN) {
+      expect(statSync(backup).mode & 0o777).toBe(0o600);
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+    }
     // Connecting again (another model) keeps the first copy: the state before myLai.
     agents.clineApply(agents.clinePlan({ file, v1: BASE, model: "other" }));
     expect(readFileSync(backup, "utf8")).toBe(text);

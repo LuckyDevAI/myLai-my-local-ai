@@ -26,6 +26,11 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    # bash on every system: it stops a step at the first failing command. The default Windows shell
+    # reports only the last command, so failed tests used to pass unnoticed there.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2

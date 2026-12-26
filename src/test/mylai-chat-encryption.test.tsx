@@ -147,7 +147,8 @@ describe("Chats on disk: the encrypted store of the desktop app", () => {
       expect(readdirSync(dir)).toEqual([]);
     }
     // "basic_text" is a Linux matter only: elsewhere the name is not consulted.
-    expect(await new ChatVault({ dir: tempDir(), safeStorage: keychain(0x5a, "basic_text"), platform: "darwin" }).status()).toMatchObject({ mode: "encrypted" });
+    // (The other system is the one running the test when that is Windows, where a folder cannot be synced.)
+    expect(await new ChatVault({ dir: tempDir(), safeStorage: keychain(0x5a, "basic_text"), platform: process.platform === "win32" ? "win32" : "darwin" }).status()).toMatchObject({ mode: "encrypted" });
   });
 
   it("a key that cannot be read locks the chats: nothing is overwritten, and a new key is used only on request", async () => {
@@ -254,7 +255,8 @@ describe("Chats saved in clear text by an earlier version", () => {
   it("an fsync error leaves every clear-text copy in place, even after the encrypted file was renamed", async () => {
     const dir = tempDir();
     const purged = { count: 0 };
-    const bridge = chatsBridge(new ChatVault({ dir, safeStorage: keychain() }), purged);
+    // The rule of the systems where a folder can be synced; on Windows that step is skipped by design (see the next test).
+    const bridge = chatsBridge(new ChatVault({ dir, safeStorage: keychain(), platform: "linux" }), purged);
     await seedPlain([conv("a"), conv("b")]);
     const fds = new Map<number, string>();
     const original = { open: fs.openSync, fsync: fs.fsyncSync };
@@ -284,6 +286,35 @@ describe("Chats saved in clear text by an earlier version", () => {
     expect(second.state).toMatchObject({ plain: 0, migrated: 0 });
     expect(await plainLeft()).toBeNull();
     expect(purged.count).toBe(1);
+  });
+
+  it("on Windows a folder that cannot be synced is tolerated, but a file that cannot be synced still fails the write", async () => {
+    const dir = tempDir();
+    const vault = new ChatVault({ dir, safeStorage: keychain(), platform: "win32" });
+    const fds = new Map<number, string>();
+    const original = { open: fs.openSync, fsync: fs.fsyncSync };
+    let failFiles = false;
+    vi.spyOn(fs, "openSync").mockImplementation((file, flags, mode) => {
+      const fd = original.open(file, flags, mode);
+      fds.set(fd, String(file));
+      return fd;
+    });
+    vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+      const name = fds.get(fd) ?? "";
+      // What Windows answers for a folder.
+      if (name === dir || name === join(dir, "chats")) throw Object.assign(new Error("EPERM: operation not permitted, fsync"), { code: "EPERM" });
+      if (failFiles && name.endsWith(".tmp")) throw new Error("disk error");
+      original.fsync(fd);
+    });
+    try {
+      await vault.put(conv("a"));
+      expect(readdirSync(join(dir, "chats"))).toEqual(["a.mlc"]);
+      failFiles = true;
+      expect(await code(vault.put(conv("b")))).not.toBe("ok");
+      expect(readdirSync(join(dir, "chats")).filter((name) => name.endsWith(".mlc"))).toEqual(["a.mlc"]);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("an interrupted move does not replace a newer encrypted copy with the older clear one", async () => {

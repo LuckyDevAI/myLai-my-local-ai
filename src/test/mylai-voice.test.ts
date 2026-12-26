@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { encodeVoiceWav } from "@/lib/mylai/voice-audio";
 
@@ -27,7 +27,7 @@ describe("local voice audio", () => {
     const dir = mkdtempSync(join(tmpdir(), "mylai-voice-test-"));
     try {
       const voice = new LocalVoice({ dir, script: "worker.py", getPython: async () => null });
-      mkdirSync(join(dir, "model")); mkdirSync(join(dir, "venv", "bin"), { recursive: true });
+      mkdirSync(join(dir, "model")); mkdirSync(dirname(voice.executable()), { recursive: true }); // venv/bin, or venv\\Scripts on Windows
       writeFileSync(join(dir, "ready.json"), "{}"); writeFileSync(join(dir, "model", "model.bin"), "model");
       writeFileSync(voice.executable(), "python");
       voice.run = async (_cmd: string, args: string[], offline: boolean) => {

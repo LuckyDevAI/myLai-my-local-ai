@@ -167,7 +167,7 @@ function projectRoots(cwd) {
 function claudeSystem({ platform = process.platform, env = process.env, user = "" } = {}) {
   if (platform === "darwin") {
     const prefs = "/Library/Managed Preferences";
-    return { dir: "/Library/Application Support/ClaudeCode", plists: [path.join(prefs, "com.anthropic.claudecode.plist"), ...(user ? [path.join(prefs, user, "com.anthropic.claudecode.plist")] : [])], registry: [] };
+    return { dir: "/Library/Application Support/ClaudeCode", plists: [path.posix.join(prefs, "com.anthropic.claudecode.plist"), ...(user ? [path.posix.join(prefs, user, "com.anthropic.claudecode.plist")] : [])], registry: [] };
   }
   if (platform === "win32") {
     return { dir: path.win32.join(env.ProgramFiles || "C:\\Program Files", "ClaudeCode"), plists: [], registry: ["HKLM\\SOFTWARE\\Policies\\ClaudeCode", "HKCU\\SOFTWARE\\Policies\\ClaudeCode"], reg: path.win32.join(env.SystemRoot || env.SYSTEMROOT || "C:\\Windows", "System32", "reg.exe") };
