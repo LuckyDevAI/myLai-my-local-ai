@@ -103,7 +103,8 @@ describe("Chats on disk: the encrypted store of the desktop app", () => {
       const requested = String(file);
       // Windows cannot open a directory: use a real file as the descriptor, keeping the requested name in the trace.
       const actual = process.platform === "win32" && (requested === dir || requested === join(dir, "chats")) ? join(dir, "chat-key.bin") : file;
-      const fd = original.open(actual, flags, mode);
+      // The stand-in is opened for writing: Windows refuses to sync a handle that is read-only.
+      const fd = original.open(actual, actual === file ? flags : "r+", mode);
       fds.set(fd, requested);
       return fd;
     });
@@ -272,7 +273,8 @@ describe("Chats saved in clear text by an earlier version", () => {
       const requested = String(file);
       // Windows cannot sync a directory: use a real file as the descriptor, keeping the requested name in the trace.
       const actual = process.platform === "win32" && (requested === dir || requested === join(dir, "chats")) ? join(dir, "chat-key.bin") : file;
-      const fd = original.open(actual, flags, mode);
+      // The stand-in is opened for writing: Windows refuses to sync a handle that is read-only.
+      const fd = original.open(actual, actual === file ? flags : "r+", mode);
       fds.set(fd, requested);
       return fd;
     });
