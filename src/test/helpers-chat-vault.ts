@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 export interface Vault {
   keyFile: string; dir: string;
   status(): Promise<{ mode: string; reason: string | null; files: number }>;
+  protection(): Promise<{ ok: boolean; reason: string | null }>;
   list(): Promise<{ mode: "encrypted" | "unavailable" | "locked"; reason: "no-keychain" | "basic-text" | "key-unreadable" | null; files: number; conversations: unknown[]; unreadable: number }>;
   put(conversation: unknown): Promise<boolean>;
   remove(ids: string[]): Promise<number>;
