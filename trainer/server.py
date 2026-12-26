@@ -57,6 +57,7 @@ import secrets
 import shutil
 import signal
 import stat
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -131,6 +132,21 @@ def normalize_origin(value):
     if not re.fullmatch(r"https?://(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d+)?", origin):
         raise ValueError("an origin looks like https://app.example.com (no path, never '*'): %r" % value)
     return origin
+
+
+class Server(ThreadingHTTPServer):
+    """The HTTP server, without the reverse name lookup the standard class does while it binds.
+
+    HTTPServer.server_bind calls socket.getfqdn() only to fill server_name, which this service never
+    uses. On some systems (macOS above all) that lookup waits on the network for many seconds, so the
+    service looked dead at start. The name is the address it was asked to listen on.
+    """
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
 
 
 def private_dir(path, create=True):
@@ -570,7 +586,7 @@ def main(argv=None):
     except (ValueError, OSError) as error:
         parser.error(str(error))
     SETTINGS.update(jobs_dir=jobs_dir, key=key, hosts=hosts, origins=origins)
-    httpd = ThreadingHTTPServer((args.host, args.port), Handler)
+    httpd = Server((args.host, args.port), Handler)
     print("myLai training service on http://%s:%d  (jobs in %s)" % (args.host, args.port, SETTINGS["jobs_dir"]), flush=True)
     if source == "env":
         print("Service key: taken from MYLAI_TRAINER_KEY.", flush=True)

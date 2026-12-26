@@ -414,7 +414,29 @@ def test_env_key_and_options(work, env):
     assert short.returncode != 0, "accepted a key that is too short"
 
 
+def test_no_name_lookup_at_start():
+    """Binding must not wait on a reverse name lookup (it hung the start for many seconds on macOS)."""
+    import socket
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, os.path.dirname(os.path.abspath(SERVER)))
+    import server as service
+    real = socket.getfqdn
+
+    def refuse(*_args):
+        raise AssertionError("the service looked up a host name while starting")
+    socket.getfqdn = refuse
+    try:
+        httpd = service.Server(("127.0.0.1", 0), service.Handler)
+        try:
+            assert httpd.server_name == "127.0.0.1" and httpd.server_port == httpd.server_address[1]
+        finally:
+            httpd.server_close()
+    finally:
+        socket.getfqdn = real
+
+
 def main():
+    test_no_name_lookup_at_start()
     work = tempfile.mkdtemp(prefix="mylai-trainer-test-")
     env = dict(os.environ, MYLAI_TRAINER_WORKER=os.path.join(HERE, "fake_worker.py"),
                MYLAI_TRAINER_COMPARE_WORKER=os.path.join(HERE, "fake_compare_worker.py"), FAKE_STEP_SECONDS="0.3")
@@ -427,6 +449,7 @@ def main():
           "never while running (409), with or without the adapter, also after a restart; folders and files are private")
     print("ok: /compare needs the key (401), refuses foreign origin and Host (403), unknown or unfinished jobs, "
           "runs one at a time, really stops, and works after a restart")
+    print("ok: the service binds without a host name lookup")
     print("ok: key required (401), foreign origin and Host refused (403), /health reveals nothing, "
           "stop really stops the job, token and key are never stored or logged")
 
