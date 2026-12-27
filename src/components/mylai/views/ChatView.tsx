@@ -225,7 +225,6 @@ export function ChatView() {
                 </DropdownMenuContent></DropdownMenu>
               </li>)}
             </ul>
-            {!app.projects.length ? <p className="text-xs text-muted-foreground px-2">{L("Crea una cartella per organizzare le chat.", "Create a folder to organize your chats.")}</p> : null}
             <div className="chat-group-head">
               <button type="button" className="group-toggle" aria-expanded={recentsOpen} onClick={() => setRecentsOpen((v) => !v)}>{recentsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}<b>{project?.title || L("Recenti", "Recents")}</b></button>
               {project ? <button type="button" aria-label={L("Mostra recenti", "Show recents")} onClick={() => app.setActiveProjectId(null)}><X size={14} /></button> : null}
