@@ -2,6 +2,8 @@
 
 Current request:
 
+- [x] Model hub: Chat, Images, Audio and Code categories with real catalogue entries, suitability counts and clear media limits. Browser category switching, reload and keyboard checks passed; Vitest 191/191, build check, trainer tests and audit passed on Linux. Installed-app testing remains with the owner.
+
 - [x] Step 1: all requested entries underneath Chat, encrypted projects/folders and compact Recents; creation, rename, move and confirmed folder deletion (chats retained), manual icon-only collapse. Vitest 188/188, trainer tests and audit passed on Linux; browser checks passed at desktop and narrow window sizes. Real Windows/macOS keychains and installed-app testing remain unverified.
 - Scheduling and media generation are outside step 1 and wait for a later request.
 

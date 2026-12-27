@@ -1,11 +1,11 @@
-import { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
-import { Cpu, HardDrive, MemoryStick, MonitorCog, RefreshCw } from "lucide-react";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Code2, Cpu, HardDrive, Image, MemoryStick, MessageSquare, Mic, MonitorCog, RefreshCw } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import { ENGINE_BASE } from "@/lib/mylai/catalog";
 import staticCatalog from "@/lib/mylai/colibri-catalog.json";
 import { fmtGB } from "@/lib/mylai/format";
 import type { CatalogModel } from "@/lib/mylai/hardware";
+import { categoryModels, MODEL_CATEGORIES } from "@/lib/mylai/model-categories";
 import { useApp } from "../store";
 
 const PYTHON_URL = "https://www.python.org/downloads/";
@@ -80,12 +80,21 @@ export function HardwareStrip() {
 export function HubView() {
   const app = useApp();
   const { L } = useI18n();
-  const navigate = useNavigate();
-  const [showAll, setShowAll] = useState(false);
+  const navigate = useNavigate({ from: "/" });
+  const search = useSearch({ from: "/" });
+  const category = MODEL_CATEGORIES.find((value) => value === search.modelCategory) ?? "chat";
+  const showAll = search.showAllModels === true;
   const measured = Boolean(app.hw);
-  const all: CatalogModel[] = (app.hw ? app.hw.models : (staticCatalog as CatalogModel[])).filter((m) => m.kind === "text");
-  const list = measured && !showAll ? all.filter((m) => m.fits) : all;
+  const models: CatalogModel[] = app.hw ? app.hw.models : (staticCatalog as CatalogModel[]);
+  const all = categoryModels(models, category, false, true);
+  const list = categoryModels(models, category, measured, showAll);
   const hidden = all.length - list.length;
+  const categories = [
+    { id: "chat", label: "Chat", icon: MessageSquare },
+    { id: "image", label: L("Immagini", "Images"), icon: Image },
+    { id: "audio", label: "Audio", icon: Mic },
+    { id: "code", label: "Code", icon: Code2 },
+  ] as const;
 
   const tierText = (m: CatalogModel) => {
     switch (m.estimate?.tier) {
@@ -114,6 +123,25 @@ export function HubView() {
         <SetupPanel />
         <HardwareStrip />
         {!measured ? <p className="text-xs text-muted-foreground">{L("Catalogo di colibri v2.4.0, non ancora verificato su questa macchina.", "colibri v2.4.0 catalog, not yet checked against this machine.")}</p> : null}
+        <div className="tabs" role="tablist" aria-label={L("Categorie dei modelli", "Model categories")}>
+          {categories.map(({ id, label, icon: Icon }, index) => (
+            <button key={id} id={`model-tab-${id}`} type="button" role="tab" aria-selected={category === id} aria-controls="model-category-panel" tabIndex={category === id ? 0 : -1} className={category === id ? "on" : ""}
+              onClick={() => void navigate({ search: (prev) => ({ ...prev, modelCategory: id }) })}
+              onKeyDown={(event) => {
+                const next = event.key === "ArrowRight" ? (index + 1) % categories.length : event.key === "ArrowLeft" ? (index + categories.length - 1) % categories.length : event.key === "Home" ? 0 : event.key === "End" ? categories.length - 1 : null;
+                if (next === null) return;
+                event.preventDefault();
+                const target = categories[next];
+                if (target) { event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`#model-tab-${target.id}`)?.focus(); void navigate({ search: (prev) => ({ ...prev, modelCategory: target.id }) }); }
+              }}>
+              <span className="flex items-center gap-2"><Icon size={16} aria-hidden="true" />{label}<span className="badge">{categoryModels(models, id, measured, false).length}</span></span>
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">{measured ? L("I numeri indicano i modelli adatti a questo computer.", "Counts show models suitable for this computer.") : L("I numeri indicano i modelli nel catalogo, non la compatibilità con questo computer.", "Counts show catalogue models, not compatibility with this computer.")}</p>
+        <section id="model-category-panel" role="tabpanel" aria-labelledby={`model-tab-${category}`}>
+        {category === "image" ? <p className="infobox mb-4">{L("Modelli testo → immagine, non per la Chat. La generazione di immagini non è ancora collegata in myLai. Licenza Qwen Research: solo uso non commerciale.", "Text-to-image models, not for Chat. Image generation is not yet connected in myLai. Qwen Research License: non-commercial use only.")}</p> : null}
+        {category === "audio" && !all.length ? <div className="empty"><h3>{L("Nessun modello audio nel catalogo", "No audio models in the catalogue")}</h3><p>{L("colibri v2.4.0 non include modelli audio. La dettatura locale con faster-whisper è disponibile dal microfono nella Chat dell’app desktop; non genera audio.", "colibri v2.4.0 includes no audio models. Local faster-whisper dictation is available from the microphone in Chat in the desktop app; it does not generate audio.")}</p></div> : null}
         <div className="hub">
           {list.map((m) => {
             const isInstalled = app.installed.some((i) => i.id === m.id);
@@ -123,13 +151,14 @@ export function HubView() {
               <article className="card" key={m.id}>
                 <h3 className="justify-between"><span>{m.name}</span>
                   {m.recommended ? <span className="badge run">{L("Consigliato", "Recommended")}</span> : m.status === "tight" ? <span className="badge sim">{L("Poco margine", "Tight fit")}</span> : null}</h3>
-                {m.estimate ? <div className="mt-2 text-xl font-extrabold">~{m.estimate.tok_s} token/s <small className="text-xs font-normal text-muted-foreground">{L("stima", "estimate")} · {m.estimate.backend.toUpperCase()}</small></div> : null}
+                {m.kind === "text" && m.estimate ? <div className="mt-2 text-xl font-extrabold">~{m.estimate.tok_s} token/s <small className="text-xs font-normal text-muted-foreground">{L("stima", "estimate")} · {m.estimate.backend.toUpperCase()}</small></div> : null}
                 <div className="spec">
                   {m.estimate ? <>{tierText(m)}<br /></> : null}
                   {L("Download", "Download")} {fmtGB(m.download_gb)} GB · RAM {L("minima", "minimum")} {m.ram_min_gb} GB, {L("ideale", "ideal")} {m.ram_good_gb} GB
                   {measured && !m.fits ? <><br /><span className="text-[var(--warn)]">{whyNot(m)}</span></> : null}
                 </div>
                 <p className="note text-muted-foreground" lang="en">{m.summary}</p>
+                {m.license_note ? <p className="warnbox mb-3" lang="en">{m.license_note}</p> : null}
                 {dl ? (
                   <div className="space-y-2">
                     <div className="progress"><div style={{ width: `${pct ?? 5}%` }} /></div>
@@ -137,7 +166,7 @@ export function HubView() {
                       <button type="button" className="linkbtn" onClick={app.cancelDownload}>{L("Ferma il download", "Stop download")}</button></div>
                   </div>
                 ) : isInstalled ? (
-                  <button type="button" className="btn full" onClick={() => use(m.id)}>{L("Usa questo modello", "Use this model")}</button>
+                  <button type="button" className="btn full" disabled={m.kind !== "text"} onClick={() => use(m.id)}>{m.kind === "text" ? L("Usa questo modello", "Use this model") : L("Generazione non collegata", "Generation not connected")}</button>
                 ) : (
                   <button type="button" className="btn ghost full" disabled={!app.bridge || app.setup.phase !== "ready" || Boolean(app.modelDl) || (measured && !m.fits)} onClick={() => void app.downloadModel(m.id)}>
                     {L("Scarica", "Download")} ({fmtGB(m.download_gb)} GB)
@@ -147,12 +176,13 @@ export function HubView() {
             );
           })}
         </div>
-        {measured && !list.length ? <div className="empty">{L("Nessun modello del catalogo entra in questo computer. Libera spazio su disco e premi Rimisura.", "No catalog model fits this computer. Free some disk space and press Measure again.")}</div> : null}
+        {measured && all.length > 0 && !list.length ? <div className="empty">{L("Nessun modello di questa categoria è adatto a questo computer. Controlla RAM e spazio su disco, poi premi Rimisura.", "No model in this category suits this computer. Check RAM and disk space, then press Measure again.")}</div> : null}
         {measured && (hidden > 0 || showAll) ? (
-          <button type="button" className="btn ghost self-start" onClick={() => setShowAll((v) => !v)}>
+          <button type="button" className="btn ghost self-start" onClick={() => void navigate({ search: (prev) => ({ ...prev, showAllModels: !showAll }) })}>
             {showAll ? L("Mostra solo i modelli adatti", "Show only suitable models") : L(`Mostra anche i ${hidden} modelli non adatti`, `Also show the ${hidden} models that do not fit`)}
           </button>
         ) : null}
+        </section>
       </div>
     </>
   );

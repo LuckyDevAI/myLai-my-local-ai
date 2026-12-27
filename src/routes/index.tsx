@@ -16,12 +16,14 @@ import { I18nProvider } from "@/lib/i18n";
 const isView = (value: unknown): value is View => typeof value === "string" && (VIEWS as readonly string[]).includes(value);
 
 export const Route = createFileRoute("/")({
-  validateSearch: (search: Record<string, unknown>): { view?: View; period?: string; includeSim?: boolean } => {
+  validateSearch: (search: Record<string, unknown>): { view?: View; period?: string; includeSim?: boolean; modelCategory?: string; showAllModels?: boolean } => {
     const view = search["view"];
     return {
       ...(isView(view) ? { view } : {}),
       ...(typeof search["period"] === "string" ? { period: search["period"] } : {}),
       ...(typeof search["includeSim"] === "boolean" ? { includeSim: search["includeSim"] } : {}),
+      ...(typeof search["modelCategory"] === "string" ? { modelCategory: search["modelCategory"] } : {}),
+      ...(typeof search["showAllModels"] === "boolean" ? { showAllModels: search["showAllModels"] } : {}),
     };
   },
   head: () => ({
