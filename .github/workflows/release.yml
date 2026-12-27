@@ -50,7 +50,16 @@ jobs:
         run: npm install
       - name: Build the desktop app
         working-directory: electron
-        run: npm run dist
+        shell: bash
+        run: |
+          # Unset empty signing secrets: electron-builder treats an empty CSC_LINK as a file path.
+          # Keep configured values unchanged, without printing credentials.
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then
+              unset "$name"
+            fi
+          done
+          npm run dist
         env:
           # Code signing: unsigned until these repository secrets exist (see docs/SIGNING.md).
           CSC_LINK: ${{ matrix.os == 'windows-latest' && secrets.WIN_CSC_LINK || matrix.os == 'macos-latest' && secrets.MAC_CSC_LINK || '' }}
