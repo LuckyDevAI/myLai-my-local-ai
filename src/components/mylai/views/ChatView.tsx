@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "@tanstack/react-router";
-import { CalendarClock, ChevronDown, ChevronRight, Download, FileText, Folder, Image, LockKeyhole, MoreHorizontal, PanelLeft, Paperclip, Pencil, Plus, ShieldAlert, Trash2, Video, Volume2, Wrench, X } from "lucide-react";
+import { CalendarClock, ChevronDown, ChevronRight, Code2, Download, FileText, Folder, Image, LockKeyhole, MoreHorizontal, PanelLeft, Paperclip, Pencil, Plus, ShieldAlert, Trash2, Video, Volume2, Wrench, X } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -208,11 +208,12 @@ export function ChatView() {
             <button type="button" className="btn full" onClick={() => { app.newChat(); setSection(null); }}><Plus size={16} aria-hidden="true" />{L("Nuova chat", "New chat")}</button>
             <div className="chat-shortcuts">
               {([
-                ["scheduled", CalendarClock, L("Attività programmate", "Scheduled activities")],
                 ["images", Image, L("Immagini", "Images")],
                 ["video", Video, L("Video", "Video")],
                 ["audio", Volume2, L("Audio", "Audio")],
               ] as const).map(([id, Icon, title]) => <button type="button" key={id} aria-label={title} aria-pressed={section === id} onClick={() => setSection(section === id ? null : id)}><Icon size={16} aria-hidden="true" /><span>{title}</span><small>{L("In seguito", "Later")}</small></button>)}
+              <Link to="/" search={{ view: "hub", modelCategory: "code" }} aria-label="Code"><Code2 size={16} aria-hidden="true" /><span>Code</span></Link>
+              <button type="button" aria-label={L("Attività programmate", "Scheduled activities")} aria-pressed={section === "scheduled"} onClick={() => setSection(section === "scheduled" ? null : "scheduled")}><CalendarClock size={16} aria-hidden="true" /><span>{L("Attività programmate", "Scheduled activities")}</span><small>{L("In seguito", "Later")}</small></button>
             </div>
             <div className="chat-group-head"><b>{L("Progetti", "Projects")}</b><button type="button" aria-label={L("Crea progetto", "Create project")} disabled={!app.chatsReady} onClick={() => setProjectEdit({ id: null, title: "" })}><Plus size={16} aria-hidden="true" /></button></div>
             <ul className="project-list">
