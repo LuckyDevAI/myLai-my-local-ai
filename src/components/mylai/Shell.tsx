@@ -89,7 +89,7 @@ export function Shell({ view, children }: { view: View; children: ReactNode }) {
         <Link to="/" search={{ view: "hub" }} className="ml-brand" aria-label="myLai">
           <img src="/mylai-mark.webp" alt="" width={30} height={30} />
           <span><span className="my">my</span><span className="lai">Lai</span></span>
-          <small>{t("app.tagline")}</small>
+          <small>my Local AI</small>
         </Link>
         <div className="flex-1" />
         <GearMenu onLanguages={() => setLanguagesOpen(true)} onThemes={() => setThemesOpen(true)} onAbout={() => setAboutOpen(true)} />

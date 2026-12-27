@@ -273,7 +273,7 @@ input[type="range"] { width: 100%; accent-color: var(--acc); }
 @media (max-width: 1150px) { .preview { display: none; } .row3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) {
   .ml-side { width: 190px; min-width: 190px; }
-  .ml-main { padding: 16px 14px 90px; } .row3, .row2 { grid-template-columns: 1fr; } .ml-brand small { display: none; } .msg { max-width: 92%; }
+  .ml-main { padding: 16px 14px 90px; } .row3, .row2 { grid-template-columns: 1fr; } .ml-brand small { font-size: 10px; } .msg { max-width: 92%; }
 }
 
 /* ---------------------------------------------------------------- chat: conversations, attachments, Markdown answers */
