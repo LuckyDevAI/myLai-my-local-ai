@@ -46,7 +46,7 @@ export function SettingsView() {
 
         <section className="card" aria-labelledby="set-app">
           <h3 id="set-app">{L("Aggiornamenti di myLai", "myLai updates")}</h3>
-          <div className="sub">{L("Versione installata", "Installed version")}: {app.appInfo?.version ?? APP_VERSION}. {L("Gli aggiornamenti arrivano solo dalla pagina delle release del progetto.", "Updates come only from the project's release page.")}</div>
+          <div className="sub">{L("Versione installata", "Installed version")}: v{app.appInfo?.version ?? APP_VERSION}. {L("Gli aggiornamenti arrivano solo dalla pagina delle release del progetto.", "Updates come only from the project's release page.")}</div>
           <Seg label={L("Modalità di aggiornamento", "Update mode")} value={app.dsettings?.updateMode ?? "manual"} disabled={!b}
             onChange={(mode) => void b?.settings.set({ updateMode: mode }).then((s) => app.setDsettings((d) => (d ? { ...d, updateMode: s.updateMode } : d)))}
             options={[["auto", L("Automatici", "Automatic")], ["manual", L("Li scarico io", "I download them")]]} />
