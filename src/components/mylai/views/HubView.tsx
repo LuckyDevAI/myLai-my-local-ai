@@ -6,6 +6,7 @@ import staticCatalog from "@/lib/mylai/colibri-catalog.json";
 import { fmtGB } from "@/lib/mylai/format";
 import type { CatalogModel } from "@/lib/mylai/hardware";
 import { categoryModels, MODEL_CATEGORIES } from "@/lib/mylai/model-categories";
+import { modelReason, rankModels } from "@/lib/mylai/model-ranking";
 import { useApp } from "../store";
 
 const PYTHON_URL = "https://www.python.org/downloads/";
@@ -87,7 +88,7 @@ export function HubView() {
   const measured = Boolean(app.hw);
   const models: CatalogModel[] = app.hw ? app.hw.models : (staticCatalog as CatalogModel[]);
   const all = categoryModels(models, category, false, true);
-  const list = categoryModels(models, category, measured, showAll);
+  const list = rankModels(categoryModels(models, category, measured, showAll), measured);
   const hidden = all.length - list.length;
   const categories = [
     { id: "chat", label: "Chat", icon: MessageSquare },
@@ -123,6 +124,7 @@ export function HubView() {
         <SetupPanel />
         <HardwareStrip />
         {!measured ? <p className="text-xs text-muted-foreground">{L("Catalogo di colibri v2.4.0, non ancora verificato su questa macchina.", "colibri v2.4.0 catalog, not yet checked against this machine.")}</p> : null}
+        {measured ? <p className="text-xs text-muted-foreground">{L("Ordine locale: prima i modelli adatti con margine, poi quelli con poco margine. A parità, precedono i consigliati da colibri e i più veloci secondo la stima. Nessun dato hardware viene inviato online.", "Local order: suitable models with headroom first, then tight fits. Ties favour colibri recommendations and higher estimated speed. No hardware data is sent online.")}</p> : null}
         <div className="tabs" role="tablist" aria-label={L("Categorie dei modelli", "Model categories")}>
           {categories.map(({ id, label, icon: Icon }, index) => (
             <button key={id} id={`model-tab-${id}`} type="button" role="tab" aria-selected={category === id} aria-controls="model-category-panel" tabIndex={category === id ? 0 : -1} className={category === id ? "on" : ""}
@@ -158,6 +160,7 @@ export function HubView() {
                   {measured && !m.fits ? <><br /><span className="text-[var(--warn)]">{whyNot(m)}</span></> : null}
                 </div>
                 <p className="note text-muted-foreground" lang="en">{m.summary}</p>
+                <p className="note">{L(...modelReason(m, app.hwSummary))}</p>
                 {m.license_note ? <p className="warnbox mb-3" lang="en">{m.license_note}</p> : null}
                 {dl ? (
                   <div className="space-y-2">
