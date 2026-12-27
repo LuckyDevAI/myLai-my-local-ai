@@ -258,7 +258,7 @@ export function ChatView() {
                   )}
                 </li>
               ))}
-              {app.chatsReady && !visibleConversations.length ? <li className="px-2 py-3 text-xs text-muted-foreground">{project ? L("Nessuna chat in questo progetto.", "No chats in this project.") : L("Nessuna conversazione salvata.", "No saved conversations.")}</li> : null}
+              {app.chatsReady && !visibleConversations.length ? <li className="chat-empty px-2 py-3 text-xs text-muted-foreground">{project ? L("Nessuna chat in questo progetto.", "No chats in this project.") : L("Nessuna conversazione salvata.", "No saved conversations.")}</li> : null}
             </ul>
             {!sidebarHost ? <ProtectionNotice state={app.chatProtection} failed={app.chatSaveFailed} onDeletePlain={() => setConfirm({ kind: "plain", count: app.chatProtection?.plain ?? 0 })} onNewKey={() => void app.useNewChatKey()} onDeleteUnreadable={() => void app.deleteUnreadableChats()} onRetry={() => void app.retryChats()} /> : null}
             {!sidebarHost && conversations.length ? <button type="button" className="btn ghost full" onClick={() => setConfirm({ kind: "all" })}><Trash2 size={15} aria-hidden="true" />{L("Elimina tutte", "Delete all")}</button> : null}
