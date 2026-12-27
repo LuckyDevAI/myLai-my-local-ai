@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { BarChart3, Bot, Brain, ChevronRight, Palette, FlaskConical, GraduationCap, History, Info, LifeBuoy, MessageSquare, Minus, Power, RefreshCw, ScrollText, Settings, SlidersHorizontal, Square, Copy, X, Zap } from "lucide-react";
+import { BarChart3, Bot, Brain, ChevronRight, Palette, FlaskConical, GraduationCap, History, Info, LifeBuoy, MessageSquare, Minus, PanelLeft, Power, RefreshCw, ScrollText, Settings, SlidersHorizontal, Square, Copy, X, Zap } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useI18n } from "@/lib/i18n";
 import { COMPANY_URL } from "@/lib/mylai/app-config";
@@ -10,6 +10,7 @@ import { Flag, LanguagePicker, flagFor } from "./LanguagePicker";
 import { Tutorial } from "./Tutorial";
 import { useApp } from "./store";
 import { ThemePicker } from "./ThemePicker";
+import { ChatSidebarHost } from "./chat-sidebar-host";
 
 export const VIEWS = ["chat", "hub", "inference", "train", "agents", "history", "statistics", "logs", "settings"] as const;
 export type View = (typeof VIEWS)[number];
@@ -75,13 +76,16 @@ function GearMenu({ onLanguages, onThemes, onAbout }: { onLanguages: () => void;
 
 export function Shell({ view, children }: { view: View; children: ReactNode }) {
   const app = useApp();
-  const { t } = useI18n();
+  const { t, L } = useI18n();
+  const [sidebarHost, setSidebarHost] = useState<HTMLDivElement | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
   const [languagesOpen, setLanguagesOpen] = useState(false);
   const [themesOpen, setThemesOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   return (
     <div className="ml-app">
       <header className={"ml-header" + (app.bridge?.platform === "darwin" ? " mac" : "")}>
+        <button type="button" className="ml-hbtn" onClick={() => setCollapsed((v) => !v)} aria-expanded={!collapsed} aria-label={collapsed ? L("Apri menu laterale", "Expand sidebar") : L("Riduci menu a icone", "Collapse sidebar to icons")}><PanelLeft size={20} aria-hidden="true" /></button>
         <Link to="/" search={{ view: "hub" }} className="ml-brand" aria-label="myLai">
           <img src="/mylai-mark.webp" alt="" width={30} height={30} />
           <span><span className="my">my</span><span className="lai">Lai</span></span>
@@ -92,17 +96,20 @@ export function Shell({ view, children }: { view: View; children: ReactNode }) {
         <WindowControls />
       </header>
       <div className="ml-body">
-        <aside className="ml-side">
+        <aside className={"ml-side" + (collapsed ? " mini" : "")}>
           {app.theme === "xmas" ? <div className="ml-garland" aria-hidden="true">{GARLAND.map((c, i) => <i key={i} style={{ background: c }} />)}</div> : null}
           <nav className="ml-nav" aria-label="myLai">
             {NAV.map(([id, Icon]) => (
-              <Link key={id} to="/" search={{ view: id }} className={view === id ? "on" : ""} aria-current={view === id ? "page" : undefined} title={t(`nav.${id}`)}>
+              <div key={id}>
+              <Link to="/" search={{ view: id }} className={view === id ? "on" : ""} aria-current={view === id ? "page" : undefined} title={t(`nav.${id}`)}>
                 <Icon size={18} aria-hidden="true" /><span className="lbl">{t(`nav.${id}`)}</span>
               </Link>
+              {id === "chat" ? <div ref={setSidebarHost} className="chat-sidebar-slot" hidden={view !== "chat" || collapsed} /> : null}
+              </div>
             ))}
           </nav>
         </aside>
-        <main className="ml-main">{children}</main>
+        <main className="ml-main"><ChatSidebarHost.Provider value={sidebarHost}>{children}</ChatSidebarHost.Provider></main>
       </div>
       <HelpWidget />
       <Tutorial />

@@ -12,7 +12,7 @@ import { clamp, fmtInt } from "@/lib/mylai/format";
 import { summarize, type HardwareReport, type HardwareSummary } from "@/lib/mylai/hardware";
 import { newId } from "@/lib/mylai/ids";
 import { buildPrompt, estimateTokens, newNonce, nothingLeft, type ChatBubble, type ChatDoc } from "@/lib/mylai/chat-context";
-import { titleFrom } from "@/lib/mylai/conversations";
+import { chatRecords, projectRecords, titleFrom } from "@/lib/mylai/conversations";
 import { useConversations } from "./use-conversations";
 import { listModels, streamChat, type ChatMessage } from "@/lib/mylai/live";
 import { MAX_CALLS_PER_ROUND, MAX_TOOL_ROUNDS, RESULT_CHARS, parseToolArguments, toolCatalog, toolResultMessage, type McpServerView, type ToolStep } from "@/lib/mylai/mcp-tools";
@@ -331,6 +331,11 @@ function useStore() {
 
   // Conversations are saved on this computer only. `activeId` null = a new chat not started yet.
   const chats = useConversations();
+  const conversations = useMemo(() => chatRecords(chats.convs), [chats.convs]);
+  const projects = useMemo(() => projectRecords(chats.convs), [chats.convs]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const projectRef = useRef<string | null>(null);
+  projectRef.current = activeProjectId;
   const [activeId, setActiveId] = useState<string | null>(null);
   const activeRef = useRef<string | null>(null);
   activeRef.current = activeId;
@@ -453,7 +458,7 @@ function useStore() {
     const convId = current?.id ?? newId();
     if (current) chats.update(convId, (c) => ({ ...c, updatedAt: now, messages: [...c.messages, question, answer] }), true);
     else {
-      chats.add({ id: convId, title: titleFrom(prompt, docs[0]?.name), titleEdited: false, createdAt: now, updatedAt: now, messages: [question, answer] });
+      chats.add({ id: convId, title: titleFrom(prompt, docs[0]?.name), titleEdited: false, createdAt: now, updatedAt: now, messages: [question, answer], ...(projectRef.current && chats.ref.current.some((c) => c.kind === "project" && c.id === projectRef.current) ? { projectId: projectRef.current } : {}) });
       setActiveId(convId);
     }
     setBusyConvId(convId);
@@ -576,7 +581,12 @@ function useStore() {
   }, [busy, running, cfg, chatCtx, bridge, simModel, apiModel, lang, pushLog, chats.ref, chats.add, chats.update]);
   /** A new, empty chat on screen. A reply still being written continues in its own conversation. */
   const newChat = useCallback(() => setActiveId(null), []);
-  const openChat = useCallback((id: string) => setActiveId(id), []);
+  const openChat = useCallback((id: string) => {
+    const c = chats.ref.current.find((c) => c.id === id && c.kind !== "project");
+    if (!c) return;
+    setActiveId(id);
+    setActiveProjectId(chats.ref.current.some((p) => p.kind === "project" && p.id === c.projectId) ? c.projectId ?? null : null);
+  }, [chats.ref]);
   const renameChat = useCallback((id: string, title: string) => {
     const next = title.replace(/\s+/g, " ").trim().slice(0, 120);
     if (next) chats.update(id, (c) => ({ ...c, title: next, titleEdited: true }), true);
@@ -588,9 +598,33 @@ function useStore() {
   }, [chats.remove, stopChat]);
   const deleteAllChats = useCallback(() => {
     stopChat();
-    chats.clear();
+    for (const c of chatRecords(chats.ref.current)) chats.remove(c.id);
     setActiveId(null);
-  }, [chats.clear, stopChat]);
+  }, [chats.ref, chats.remove, stopChat]);
+  const createProject = useCallback((title: string) => {
+    const name = title.replace(/\s+/g, " ").trim().slice(0, 120);
+    if (!name || !chats.ready) return;
+    const id = newId();
+    const now = Date.now();
+    chats.add({ id, title: name, titleEdited: true, createdAt: now, updatedAt: now, messages: [], kind: "project" });
+    setActiveProjectId(id);
+    setActiveId(null);
+  }, [chats.ready, chats.add]);
+  const moveChat = useCallback((id: string, projectId: string | null) => {
+    if (projectId && !chats.ref.current.some((p) => p.kind === "project" && p.id === projectId)) return;
+    chats.update(id, (c) => {
+      const { projectId: old, ...rest } = c;
+      return { ...rest, ...(projectId ? { projectId } : {}) };
+    }, true);
+    if (activeRef.current === id) setActiveProjectId(projectId);
+  }, [chats.ref, chats.update]);
+  const deleteProject = useCallback((id: string) => {
+    if (!chats.ref.current.some((p) => p.kind === "project" && p.id === id)) return;
+    // Chats are kept even if a write fails or the app closes between these operations.
+    for (const c of chatRecords(chats.ref.current)) if (c.projectId === id) moveChat(c.id, null);
+    chats.remove(id);
+    if (projectRef.current === id) setActiveProjectId(null);
+  }, [chats.ref, chats.remove, moveChat]);
 
   // ---------------------------------------------------------------- dataset
   const [ds, setDs] = useState<Dataset | null>(null);
@@ -796,7 +830,7 @@ function useStore() {
     tokenSet, tokenStatus, saveToken, clearToken, keySet, keyStatus, saveKey, clearKey, updates, setUpdates, maximized, setAppInfo,
     running, starting, snap, hist, engRef, simModel, managed, apiModel, liveStats, startEngine, stopEngine,
     mcpServers, mcpEncryption, refreshMcp, chatTools, chatCtx,
-    msgs, busy, sendChat, stopChat, newChat, conversations: chats.convs, chatsReady: chats.ready, chatProtection: chats.protection, chatSaveFailed: chats.saveFailed, deletePlainChats: chats.deletePlain, useNewChatKey: chats.useNewKey, deleteUnreadableChats: chats.deleteUnreadable, retryChats: chats.reload, activeId, busyConvId, openChat, renameChat, deleteChat, deleteAllChats,
+    msgs, busy, sendChat, stopChat, newChat, conversations, projects, activeProjectId, setActiveProjectId, createProject, renameProject: renameChat, deleteProject, moveChat, chatsReady: chats.ready, chatProtection: chats.protection, chatSaveFailed: chats.saveFailed, deletePlainChats: chats.deletePlain, useNewChatKey: chats.useNewKey, deleteUnreadableChats: chats.deleteUnreadable, retryChats: chats.reload, activeId, busyConvId, openChat, renameChat, deleteChat, deleteAllChats,
     ds, setDs, dsErr, loadDataset,
     training, stopping, tSnap, tHist, tState, runMode, tm, startTrain, stopTrain, pickTrainModel,
   };

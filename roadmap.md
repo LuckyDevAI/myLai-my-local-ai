@@ -1,5 +1,10 @@
 # myLai roadmap
 
+Current request:
+
+- [x] Step 1: all requested entries underneath Chat, encrypted projects/folders and compact Recents; creation, rename, move and confirmed folder deletion (chats retained), manual icon-only collapse. Vitest 188/188, trainer tests and audit passed on Linux; browser checks passed at desktop and narrow window sizes. Real Windows/macOS keychains and installed-app testing remain unverified.
+- Scheduling and media generation are outside step 1 and wait for a later request.
+
 Open tasks (each waits on something outside this project):
 
 - Release 0.2.0: the code is ready (version set in `electron/package.json` and `app-config.ts`; it includes everything of 0.1.1, which was never released), not tagged and not published. The owner starts the Release workflow in `LuckyDevAI/myLai-my-local-ai`: manual runs default to `publish: false`, leaving the installers as run artifacts without creating or changing a release or tag; `publish: true` or a pushed `v*` tag publishes them. The published release is still v0.1.0 (21 December 2026, Windows and Linux only, no macOS package): its installers have no training service key, no Chat fix, no Statistics, no dictation, and run on Electron 33.

@@ -17,7 +17,14 @@
 import type { ChatBubble } from "./chat-context";
 import { desktop, type DesktopBridge } from "./desktop";
 
-export interface Conversation { id: string; title: string; titleEdited: boolean; createdAt: number; updatedAt: number; messages: ChatBubble[] }
+export interface Conversation { id: string; title: string; titleEdited: boolean; createdAt: number; updatedAt: number; messages: ChatBubble[]; kind?: "project"; projectId?: string }
+
+/** Folder records use the same encrypted vault as chats; their names never enter filenames. */
+export const chatRecords = (list: Conversation[]) => list.filter((c) => c.kind !== "project");
+export const projectRecords = (list: Conversation[]) => list.filter((c) => c.kind === "project");
+/** A missing/unreadable folder must never hide a readable conversation. */
+export const chatsInProject = (list: Conversation[], projects: Conversation[], id: string | null) =>
+  chatRecords(list).filter((c) => id ? c.projectId === id : !projects.some((p) => p.id === c.projectId));
 
 export function titleFrom(text: string, firstFile?: string): string {
   const line = text.trim().split("\n")[0]?.replace(/\s+/g, " ").trim() ?? "";

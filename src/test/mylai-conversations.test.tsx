@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider, useApp } from "@/components/mylai/store";
 import { ChatView } from "@/components/mylai/views/ChatView";
 import { I18nProvider } from "@/lib/i18n";
-import { conversationStorage, conversationToMarkdown, exportFileName, titleFrom, type Conversation } from "@/lib/mylai/conversations";
+import { chatRecords, chatsInProject, conversationStorage, conversationToMarkdown, exportFileName, projectRecords, titleFrom, type Conversation } from "@/lib/mylai/conversations";
 import type { DesktopBridge } from "@/lib/mylai/desktop";
 import { ChatVault, chatsBridge, keychain, tempDir } from "./helpers-chat-vault";
 
@@ -83,6 +83,70 @@ beforeEach(async () => {
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
 describe("Conversations saved on this computer", () => {
+  it("keeps folders encrypted across restarts and a reply addressed to its original chat while moved", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Crea progetto" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Nome progetto" }), { target: { value: "Documenti privati" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salva progetto" }));
+    await ask("Una domanda nel progetto");
+    await answer("Risposta in corso", false);
+    await openMenu("Una domanda nel progetto", "Sposta nei recenti");
+    fireEvent.click(within(list()).getByRole("button", { name: "Nuova chat" }));
+    await answer(" completata.");
+    await waitFor(async () => {
+      const records = await stored();
+      expect(projectRecords(records).map((p) => p.title)).toEqual(["Documenti privati"]);
+      const c = chatRecords(records)[0]!;
+      expect(c.projectId).toBeUndefined();
+      expect(c.messages[1]?.content).toBe("Risposta in corso completata.");
+    });
+    cleanup();
+    await open();
+    expect(screen.getByRole("button", { name: "Apri progetto Documenti privati" })).toBeInTheDocument();
+    openConv("Una domanda nel progetto");
+    await screen.findByText("Risposta in corso completata.");
+    await openMenu("Una domanda nel progetto", "Sposta in Documenti privati");
+    await waitFor(async () => expect(chatRecords(await stored())[0]?.projectId).toBe(projectRecords(await stored())[0]?.id));
+  });
+
+  it("deleting a folder requires confirmation and keeps its chats in Recents", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Crea progetto" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Nome progetto" }), { target: { value: "Lavoro" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salva progetto" }));
+    await ask("Da conservare");
+    await answer("Testo riservato.");
+    const menu = async () => {
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Azioni progetto Lavoro" }), { button: 0, ctrlKey: false, pointerType: "mouse" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Elimina cartella" }));
+    };
+    await menu();
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Annulla" }));
+    expect(screen.getByRole("button", { name: "Azioni progetto Lavoro" })).toBeInTheDocument();
+    await menu();
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /^Elimina$/ }));
+    await waitFor(async () => {
+      expect(projectRecords(await stored())).toEqual([]);
+      expect(chatRecords(await stored())[0]?.messages[1]?.content).toBe("Testo riservato.");
+      expect(chatRecords(await stored())[0]?.projectId).toBeUndefined();
+    });
+    expect(titles()).toEqual(["Da conservare"]);
+  });
+
+  it("deleting all chats preserves folders, and folders cannot become model conversations", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Crea progetto" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Nome progetto" }), { target: { value: "Archivio" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salva progetto" }));
+    await ask("Chat del progetto");
+    await answer("Risposta.");
+    fireEvent.click(within(list()).getByRole("button", { name: "Elimina tutte" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Elimina tutte" }));
+    await waitFor(async () => {
+      expect(chatRecords(await stored())).toEqual([]);
+      expect(projectRecords(await stored()).map((p) => p.title)).toEqual(["Archivio"]);
+    });
+  });
   it("writes the reply into the conversation it was asked in when another chat is opened meanwhile", async () => {
     await open({ strict: true });
     await ask("Prima conversazione");
@@ -183,6 +247,13 @@ describe("Conversations saved on this computer", () => {
 
 describe("Conversation storage and export", () => {
   const conv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({ id, title: id, titleEdited: false, createdAt: 1, updatedAt: 1, messages: [], ...extra });
+  it("a missing or unreadable folder never hides a readable conversation", () => {
+    const folder = conv("folder", { kind: "project" });
+    const chat = conv("chat", { projectId: "folder" });
+    expect(chatsInProject([folder, chat], [folder], "folder")).toEqual([chat]);
+    expect(chatsInProject([chat], [], null)).toEqual([chat]);
+    expect(chatsInProject([folder, chat], [folder], null)).toEqual([]);
+  });
   it("keeps the order of operations: a delete asked after a save wins", async () => {
     const store = conversationStorage();
     await store.load();
