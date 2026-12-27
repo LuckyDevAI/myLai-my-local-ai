@@ -34,7 +34,7 @@ describe("Attached documents are read on this computer", () => {
     expect(doc.text).toContain("Fine del documento.");
     expect(doc.pageStarts).toHaveLength(2);
     expect(doc.text.slice(doc.pageStarts![1])).toMatch(/^Seconda pagina/);
-  });
+  }, 20_000); // Includes the first pdf.js import on slower Windows runners.
   it("reads a PDF that only restricts editing (no password needed to open it)", async () => {
     expect((await extractDocument(file("vincoli.pdf", bytes(fx.ownerOnlyPdf)))).text).toContain("Relazione annuale myLai");
   });

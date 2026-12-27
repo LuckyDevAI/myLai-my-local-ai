@@ -269,6 +269,7 @@ describe("Chats saved in clear text by an earlier version", () => {
     await seedPlain([conv("a"), conv("b")]);
     const fds = new Map<number, string>();
     const original = { open: fs.openSync, fsync: fs.fsyncSync };
+    let diskFails = true;
     vi.spyOn(fs, "openSync").mockImplementation((file, flags, mode) => {
       const requested = String(file);
       // Windows cannot sync a directory: use a real file as the descriptor, keeping the requested name in the trace.
@@ -280,7 +281,7 @@ describe("Chats saved in clear text by an earlier version", () => {
     });
     vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
       const name = fds.get(fd) ?? "";
-      if (what === "the folder" ? name === join(dir, "chats") : name.startsWith(join(dir, "chats")) && name.endsWith(".tmp")) throw new Error("power loss: sync failed");
+      if (diskFails && (what === "the folder" ? name === join(dir, "chats") : name.startsWith(join(dir, "chats")) && name.endsWith(".tmp"))) throw new Error("power loss: sync failed");
       original.fsync(fd);
     });
     try {
@@ -289,15 +290,16 @@ describe("Chats saved in clear text by an earlier version", () => {
       expect(first.state).toMatchObject({ plain: 2, migrated: 0 });
       expect(await plainLeft()).toEqual(["a", "b"]);
       expect(purged.count).toBe(0);
+      // Recover the disk, but keep directory handles simulated for Linux rules on Windows.
+      diskFails = false;
+      const second = await conversationStorage(bridge).load();
+      expect(second.state).toMatchObject({ plain: 0, migrated: movedLater });
+      expect(await plainLeft()).toBeNull();
+      expect(purged.count).toBe(1);
+      expect(second.list.map((c) => c.id).sort()).toEqual(["a", "b"]);
     } finally {
       vi.restoreAllMocks();
     }
-    // Once the disk works again the move finishes: copies already renamed are checked, the others are written.
-    const second = await conversationStorage(bridge).load();
-    expect(second.state).toMatchObject({ plain: 0, migrated: movedLater });
-    expect(await plainLeft()).toBeNull();
-    expect(purged.count).toBe(1);
-    expect(second.list.map((c) => c.id).sort()).toEqual(["a", "b"]);
   });
 
   it("on Windows a folder that cannot be synced is tolerated, but a file that cannot be synced still fails the write", async () => {

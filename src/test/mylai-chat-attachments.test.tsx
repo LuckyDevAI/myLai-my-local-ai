@@ -46,7 +46,7 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 it("reads an attached PDF without any network request and sends its text as data in the user's turn", async () => {
   await attach(pdf("relazione.pdf", fx.textPdf));
   const chips = await screen.findByLabelText("File allegati");
-  await within(chips).findByText("relazione.pdf");
+  await within(chips).findByText("relazione.pdf", {}, { timeout: 20_000 });
   expect(requests).toEqual([]); // extraction asked nothing of the network, not even the local engine
   expect(screen.queryByRole("alert")).toBeNull(); // it fits: no warning
   fireEvent.change(field(), { target: { value: "Qual è il fatturato?" } });
@@ -63,7 +63,7 @@ it("reads an attached PDF without any network request and sends its text as data
   expect(user?.content).toContain("Il fatturato del 2026 e stato di 1234 euro.");
   expect(screen.queryByLabelText("File allegati")).toBeNull(); // accepted: the attachments leave the composer
   expect(screen.getByText("relazione.pdf")).toBeInTheDocument(); // …and stay on the sent message
-});
+}, 30_000); // Includes the first pdf.js import and extraction on Windows.
 
 it("explains why a password-protected, a scanned, a damaged and an unsupported file are refused", async () => {
   await attach(pdf("segreto.pdf", fx.encryptedPdf), pdf("scansione.pdf", fx.scannedPdf), new File(["non un pdf"], "rotto.pdf"), new File(["x"], "foto.png"));
